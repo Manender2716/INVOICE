@@ -74,6 +74,15 @@ for (const [name, definition] of [
 }
 database.exec(`
   CREATE INDEX IF NOT EXISTS invoices_user_hash_idx ON invoices(user_id, file_hash);
+  CREATE TABLE IF NOT EXISTS user_settings (
+    user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    company_name TEXT NOT NULL DEFAULT '',
+    company_gstin TEXT NOT NULL DEFAULT '',
+    payment_terms_days INTEGER NOT NULL DEFAULT 30,
+    require_clean_approval INTEGER NOT NULL DEFAULT 0,
+    high_value_threshold REAL NOT NULL DEFAULT 0,
+    updated_at TEXT NOT NULL DEFAULT ''
+  );
   CREATE TABLE IF NOT EXISTS purchase_orders (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -257,6 +266,34 @@ app.get("/api/auth/me", (req, res) => {
   requireUser(req, res, () => res.json({ user: publicUser(req.user) }));
 });
 
+const passwordChangeLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 5, key: (req) => `password:${req.user.id}`,
+  message: "Too many password attempts. Try again in 15 minutes.",
+});
+
+// Change password: verify the current one, then sign out every other session.
+app.post("/api/auth/password", requireUser, passwordChangeLimiter, (req, res) => {
+  const currentPassword = typeof req.body.currentPassword === "string" ? req.body.currentPassword : "";
+  const newPassword = typeof req.body.newPassword === "string" ? req.body.newPassword : "";
+  const expected = Buffer.from(req.user.password_hash, "hex");
+  const actual = Buffer.from(passwordHash(currentPassword.slice(0, 256), req.user.password_salt), "hex");
+  if (!timingSafeEqual(actual, expected)) return res.status(400).json({ error: "Current password is incorrect." });
+  if (newPassword.length < 10 || newPassword.length > 256) return res.status(400).json({ error: "New password must be between 10 and 256 characters." });
+  if (newPassword === currentPassword) return res.status(400).json({ error: "New password must be different from the current one." });
+
+  const salt = randomBytes(16).toString("hex");
+  database.transaction(() => {
+    database.prepare("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?").run(salt, passwordHash(newPassword, salt), req.user.id);
+    database.prepare("DELETE FROM sessions WHERE user_id = ? AND id_hash != ?").run(req.user.id, req.sessionIdHash);
+  })();
+  res.status(204).end();
+});
+
+app.post("/api/auth/sessions/revoke-others", requireUser, (req, res) => {
+  const result = database.prepare("DELETE FROM sessions WHERE user_id = ? AND id_hash != ?").run(req.user.id, req.sessionIdHash);
+  res.json({ signedOut: result.changes });
+});
+
 app.post("/api/auth/logout", (req, res) => {
   const sessionId = sessionIdFromRequest(req);
   if (sessionId) database.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sessionHash(sessionId));
@@ -264,7 +301,27 @@ app.post("/api/auth/logout", (req, res) => {
   res.status(204).end();
 });
 
-const invoiceToClient = (row) => ({
+const defaultSettings = {
+  company_name: "", company_gstin: "", payment_terms_days: 30, require_clean_approval: 0, high_value_threshold: 0, updated_at: "",
+};
+const getSettings = (userId) =>
+  database.prepare("SELECT * FROM user_settings WHERE user_id = ?").get(userId) || defaultSettings;
+const settingsToClient = (settings) => ({
+  companyName: settings.company_name,
+  companyGstin: settings.company_gstin,
+  paymentTermsDays: settings.payment_terms_days,
+  requireCleanApproval: Boolean(settings.require_clean_approval),
+  highValueThreshold: settings.high_value_threshold,
+  updatedAt: settings.updated_at,
+});
+// Settings-driven extras for the shared validation rules.
+const validationSettings = (settings) => ({
+  companyGstin: settings.company_gstin,
+  highValueThreshold: settings.high_value_threshold,
+});
+
+const invoiceToClient = (row, settings = defaultSettings) => ({
+  termsDays: settings.payment_terms_days,
   id: row.id,
   invoiceNumber: row.invoice_number,
   vendor: row.vendor,
@@ -290,10 +347,42 @@ app.get("/api/config", (_req, res) => {
   res.json({ aiExtraction: extractionAvailable(), aiProvider: extractionProvider() });
 });
 
+app.get("/api/settings", requireUser, (req, res) => {
+  const sessions = database.prepare("SELECT COUNT(*) AS count FROM sessions WHERE user_id = ? AND expires_at > ?").get(req.user.id, Date.now()).count;
+  res.json({ settings: settingsToClient(getSettings(req.user.id)), activeSessions: sessions });
+});
+
+app.put("/api/settings", requireUser, (req, res) => {
+  const companyName = text(req.body.companyName, 160);
+  const companyGstin = text(req.body.companyGstin, 20).toUpperCase();
+  const paymentTermsDays = Number(req.body.paymentTermsDays);
+  const highValueThreshold = Number(req.body.highValueThreshold || 0);
+  if (companyGstin && !validateGstin(companyGstin).ok) return res.status(400).json({ error: `GSTIN ${companyGstin} is not valid.` });
+  if (!Number.isInteger(paymentTermsDays) || paymentTermsDays < 0 || paymentTermsDays > 365) {
+    return res.status(400).json({ error: "Payment terms must be a whole number of days between 0 and 365." });
+  }
+  if (!Number.isFinite(highValueThreshold) || highValueThreshold < 0) return res.status(400).json({ error: "High-value limit must be zero or a positive amount." });
+
+  database.prepare(`INSERT INTO user_settings (user_id, company_name, company_gstin, payment_terms_days, require_clean_approval, high_value_threshold, updated_at)
+    VALUES (@userId, @companyName, @companyGstin, @paymentTermsDays, @requireCleanApproval, @highValueThreshold, @updatedAt)
+    ON CONFLICT (user_id) DO UPDATE SET company_name = excluded.company_name, company_gstin = excluded.company_gstin,
+      payment_terms_days = excluded.payment_terms_days, require_clean_approval = excluded.require_clean_approval,
+      high_value_threshold = excluded.high_value_threshold, updated_at = excluded.updated_at`)
+    .run({
+      userId: req.user.id, companyName, companyGstin, paymentTermsDays,
+      requireCleanApproval: req.body.requireCleanApproval === true ? 1 : 0,
+      highValueThreshold, updatedAt: new Date().toISOString(),
+    });
+  // Your GSTIN and the high-value limit feed the checks, so re-check invoices still awaiting a decision.
+  recheckOpenInvoices(req.user.id);
+  res.json({ settings: settingsToClient(getSettings(req.user.id)) });
+});
+
 app.get("/api/invoices", requireUser, (req, res) => {
   const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at DESC")
     .all(req.user.id);
-  res.json({ invoices: rows.map(invoiceToClient) });
+  const settings = getSettings(req.user.id);
+  res.json({ invoices: rows.map((row) => invoiceToClient(row, settings)) });
 });
 
 const allowedFiles = new Map([
@@ -394,6 +483,7 @@ function recheckOpenInvoices(userId) {
   const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? AND status IN ('Pending Review', 'Exception') ORDER BY created_at")
     .all(userId);
   const update = database.prepare("UPDATE invoices SET checks = ?, status = ? WHERE id = ?");
+  const settings = validationSettings(getSettings(userId));
   database.transaction(() => {
     for (const row of rows) {
       const self = { id: row.id, createdAt: row.created_at };
@@ -401,6 +491,7 @@ function recheckOpenInvoices(userId) {
       const checks = validateInvoice(fields, {
         duplicates: findDuplicates(userId, { ...fields, fileHash: row.file_hash }, self),
         po: purchaseOrderLookup(userId, row.po_number, self),
+        ...settings,
       });
       update.run(JSON.stringify(checks), statusFromChecks(checks), row.id);
     }
@@ -446,6 +537,7 @@ function saveInvoice(req, res) {
   const checks = validateInvoice(fields, {
     duplicates: findDuplicates(req.user.id, { ...fields, fileHash }),
     po: purchaseOrderLookup(req.user.id, fields.poNumber),
+    ...validationSettings(getSettings(req.user.id)),
   });
   const confidence = Number(req.body.confidence);
   const now = new Date().toISOString();
@@ -469,7 +561,7 @@ function saveInvoice(req, res) {
       @poNumber, @status, @fileName, @filePath, @fileHash, @confidence, @extractedByAi, @checks, @createdAt)`)
     .run(invoice);
   const row = database.prepare("SELECT * FROM invoices WHERE id = ?").get(invoice.id);
-  res.status(201).json({ invoice: invoiceToClient(row) });
+  res.status(201).json({ invoice: invoiceToClient(row, getSettings(req.user.id)) });
 }
 
 const reviewStatuses = new Set(["Approved", "Rejected", "Paid", "Pending Review"]);
@@ -479,12 +571,16 @@ app.patch("/api/invoices/:invoiceId/status", requireUser, (req, res) => {
   const row = database.prepare("SELECT * FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
   if (!row) return res.status(404).json({ error: "Invoice not found." });
   if (status === "Paid" && row.status !== "Approved") return res.status(409).json({ error: "Only approved invoices can be marked as paid." });
+  const settings = getSettings(req.user.id);
+  if (status === "Approved" && settings.require_clean_approval && JSON.parse(row.checks || "[]").some((check) => check.status === "fail")) {
+    return res.status(409).json({ error: "Your settings require every check to pass before an invoice can be approved." });
+  }
   const now = new Date().toISOString();
   database.prepare("UPDATE invoices SET status = ?, reviewed_at = ?, paid_at = ? WHERE id = ?")
     .run(status, now, status === "Paid" ? now : "", row.id);
   // Rejecting or reopening changes how much of a PO is billed, which can change other invoices' checks.
   recheckOpenInvoices(req.user.id);
-  res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id)) });
+  res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id), settings) });
 });
 
 // ---------- Purchase orders ----------

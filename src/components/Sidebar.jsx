@@ -4,6 +4,7 @@ export default function Sidebar({
   view,
   setView,
   currentUser,
+  companyName,
 }) {
   const items = [
     ["Overview", "grid"],
@@ -50,6 +51,11 @@ export default function Sidebar({
       </nav>
 
       <div className="p-4 border-t border-slate-200">
+        {companyName && (
+          <p className="text-xs font-semibold text-slate-800 truncate mb-2" title={companyName}>
+            {companyName}
+          </p>
+        )}
         <p className="text-[11px] text-slate-400">
           Signed in as
         </p>

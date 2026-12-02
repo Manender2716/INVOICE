@@ -7,6 +7,7 @@ import { summarizeDues } from "../utils/dueDates";
 export default function Dashboard({
   openReview,
   invoices,
+  termsDays = 30,
 }) {
   const pendingCount = invoices.filter(
     (invoice) => invoice.status === "Pending Review"
@@ -78,7 +79,7 @@ export default function Dashboard({
         <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
           <p className="font-semibold text-sm">Payments due</p>
           <p className="text-xs text-slate-500">
-            Unpaid, non-rejected invoices · * = no due date on invoice, 30-day terms assumed
+            Unpaid, non-rejected invoices · * = no due date on invoice, {termsDays}-day terms assumed
           </p>
         </div>
 

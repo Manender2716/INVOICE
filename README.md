@@ -5,7 +5,7 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 ## 🚀 Features
 
 - **Dashboard:** View invoice statistics and workflow summaries.
-- **Payment Due Tracking:** The dashboard shows unpaid invoices that are overdue, due in the next 7 days, or due later, with totals. Invoices are listed most urgent first, and those still awaiting approval are flagged so they can be approved before the due date. The invoice list has a Due column and Overdue / Due this week filters. When an invoice has no due date, 30-day payment terms are assumed and marked with `*`. Paid invoices show whether they were paid on time or late.
+- **Payment Due Tracking:** The dashboard shows unpaid invoices that are overdue, due in the next 7 days, or due later, with totals. Invoices are listed most urgent first, and those still awaiting approval are flagged so they can be approved before the due date. The invoice list has a Due column and Overdue / Due this week filters. When an invoice has no due date, your default payment terms from Settings (30 days unless changed) are assumed and marked with `*`. Paid invoices show whether they were paid on time or late.
 - **User Authentication:** Register and log in using email and password.
 - **Invoice Management:** Upload and view invoices.
 - **AI Invoice Extraction:** Upload a PDF or photo and AI (Google Gemini on the free tier, or Anthropic Claude) reads the vendor, GSTIN, invoice number, dates, PO, subtotal, GST and total. Hard-to-read fields are highlighted so a person confirms them before saving.
@@ -25,7 +25,11 @@ LedgerAI is a web-based invoice management application designed to simplify invo
   - a monthly GST summary table
   - CSV exports of the invoice register, GST summary and vendor summary that open correctly in Excel. Cells that could run as formulas are neutralised.
 - **Vendor Management:** Vendors are built automatically from uploaded invoices, with totals per vendor. A vendor that has used more than one GSTIN is flagged.
-- **Settings:** Access workspace settings.
+- **Settings:** Saved per account and enforced on the server.
+  - **Company:** your company name and GSTIN. An invoice carrying your own GSTIN as the supplier's is flagged, and each invoice shows whether it is an intra-state (CGST + SGST) or inter-state (IGST) supply.
+  - **Invoice rules:** default payment terms (0–365 days), a high-value limit that adds a warning above a set amount, and an option to block approval of any invoice with a failed check. Changing a rule re-checks every open invoice.
+  - **Account:** change your password (signs out your other devices) and sign out other devices on demand.
+  - **AI extraction:** shows whether AI reading is on and which provider is in use; keys stay in server environment variables.
 - **File Upload:** Supports PDF, PNG, and JPG/JPEG invoice files up to 10 MB.
 - **Database Integration:** Store user accounts, sessions, and invoice metadata using SQLite.
 
@@ -150,7 +154,11 @@ npm start
 | POST | `/api/invoices/extract` | Read invoice fields from a file with AI (file is not stored) |
 | POST | `/api/invoices` | Upload an invoice; runs validation |
 | PATCH | `/api/invoices/:invoiceId/status` | Approve, reject, reopen or mark paid |
-| GET | `/api/config` | Whether AI extraction is enabled |
+| GET | `/api/config` | Whether AI extraction is enabled, and the provider |
+| GET | `/api/settings` | Your settings and number of active sessions |
+| PUT | `/api/settings` | Save company details and invoice rules; re-checks open invoices |
+| POST | `/api/auth/password` | Change password; signs out other sessions |
+| POST | `/api/auth/sessions/revoke-others` | Sign out every other session |
 | GET | `/api/purchase-orders` | List POs with billed and remaining amounts |
 | POST | `/api/purchase-orders` | Add one PO, or `{ "purchaseOrders": [...] }` to import many |
 | PATCH | `/api/purchase-orders/:poId` | Close or reopen a PO |
@@ -177,7 +185,7 @@ For production use, additional security testing, HTTPS, access controls, backups
 
 ## 🗺️ Roadmap
 
-- [ ] Complete and test authentication workflows.
+- [x] Real settings: company GSTIN, payment terms, approval rules, password change.
 - [x] Invoice review and approval workflow.
 - [ ] Develop vendor management features.
 - [x] Build Purchase Orders module.

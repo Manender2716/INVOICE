@@ -34,7 +34,8 @@ const isNum = (value) => value !== null && Number.isFinite(value);
  * Run every check on an invoice.
  * @param invoice  { vendor, invoiceNumber, gstin, poNumber, subtotal, gst, amount, invoiceDate, dueDate }
  * @param context  { duplicates: [{ id, reason }], today: "YYYY-MM-DD",
- *                   po?: PO register lookup (see checkPurchaseOrder); omit to only check a PO is referenced }
+ *                   po?: PO register lookup (see checkPurchaseOrder); omit to only check a PO is referenced,
+ *                   companyGstin?: the buyer's own GSTIN, highValueThreshold?: rupees (0 = off) }
  * @returns [{ id, label, status: "pass" | "warn" | "fail", detail }]
  */
 export function validateInvoice(invoice, context = {}) {
@@ -46,7 +47,10 @@ export function validateInvoice(invoice, context = {}) {
     hasBasics ? "" : "Every invoice needs a supplier name and an invoice number.");
 
   const gstin = validateGstin(invoice.gstin);
-  if (gstin.ok) add("gstin", "Supplier GSTIN is valid", "pass", gstin.gstin);
+  const ownGstin = String(context.companyGstin || "").toUpperCase();
+  if (gstin.ok && ownGstin && gstin.gstin === ownGstin) {
+    add("gstin", "Supplier GSTIN is valid", "fail", "This is your own company's GSTIN — the invoice needs the supplier's GSTIN.");
+  } else if (gstin.ok) add("gstin", "Supplier GSTIN is valid", "pass", gstin.gstin);
   else if (gstin.reason === "missing") add("gstin", "Supplier GSTIN is valid", "warn", "No GSTIN on the invoice — input tax credit cannot be claimed without it.");
   else add("gstin", "Supplier GSTIN is valid", "fail", gstin.reason);
 
@@ -80,6 +84,13 @@ export function validateInvoice(invoice, context = {}) {
     add("dates", "Dates are consistent", "fail", "Due date is before the invoice date.");
   } else {
     add("dates", "Dates are consistent", invoice.invoiceDate ? "pass" : "warn", invoice.invoiceDate ? "" : "Invoice date missing.");
+  }
+
+  const threshold = Number(context.highValueThreshold) || 0;
+  if (threshold > 0 && isNum(total)) {
+    const above = total > threshold;
+    add("amount", "Within high-value limit", above ? "warn" : "pass",
+      above ? `Above your ₹${threshold.toLocaleString("en-IN")} limit — get a senior approver's sign-off.` : "");
   }
 
   if (context.po) {
@@ -136,4 +147,12 @@ export function checkPurchaseOrder(invoice, lookup) {
     };
   }
   return { status: "pass", detail: `${po.poNumber} · ${rupees(Math.max(remaining - amount, 0))} left after this invoice` };
+}
+
+/** "intra" (CGST + SGST) when supplier and buyer are in the same state, "inter" (IGST) otherwise, null if unknown. */
+export function supplyType(supplierGstin, companyGstin) {
+  const supplier = validateGstin(supplierGstin);
+  const company = validateGstin(companyGstin);
+  if (!supplier.ok || !company.ok || supplier.gstin === company.gstin) return null;
+  return supplier.gstin.slice(0, 2) === company.gstin.slice(0, 2) ? "intra" : "inter";
 }
