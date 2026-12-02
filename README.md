@@ -7,14 +7,23 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 - **Dashboard:** View invoice statistics and workflow summaries.
 - **User Authentication:** Register and log in using email and password.
 - **Invoice Management:** Upload and view invoices.
-- **Invoice Review:** Open invoices for review.
-- **Supplier Portal:** Dedicated supplier-facing workspace.
-- **Vendor Management:** Manage vendor-related workflows.
+- **AI Invoice Extraction:** Upload a PDF or photo and AI (Google Gemini on the free tier, or Anthropic Claude) reads the vendor, GSTIN, invoice number, dates, PO, subtotal, GST and total. Hard-to-read fields are highlighted so a person confirms them before saving.
+- **Automatic Validation:** Every invoice is checked on the server when it is saved:
+  - GSTIN format, state code and check digit (catches typos and fake numbers)
+  - subtotal + GST = total, and whether the GST rate matches a standard slab
+  - duplicates, by invoice number + vendor (ignoring formatting differences) and by identical file
+  - date consistency
+  - **purchase order matching**: the PO must exist in your register, be open, belong to the same vendor (by name or GSTIN), and have enough balance left. Invoices already billed to it count toward the balance.
+  Invoices with a failed check are marked **Exception**.
+- **Invoice Review:** View the document next to its extracted fields and check results, then Approve, Reject, Reopen or Mark as paid. Decisions are saved.
+- **Supplier Portal:** Suppliers run the same checks before sending an invoice, so errors are fixed before the buyer rejects it.
+- **Purchase Orders:** Keep a PO register: add POs one at a time or import a CSV (sample in `samples/purchase_orders.csv`). It shows how much of each PO is billed and how much is left, and you can close or reopen POs. When POs change, or an invoice is rejected, open invoices are checked again automatically.
+- **Vendor Management:** Vendors are built automatically from uploaded invoices, with totals per vendor. A vendor that has used more than one GSTIN is flagged.
 - **Settings:** Access workspace settings.
 - **File Upload:** Supports PDF, PNG, and JPG/JPEG invoice files up to 10 MB.
 - **Database Integration:** Store user accounts, sessions, and invoice metadata using SQLite.
 
-> **Note:** This project is currently under development. Advanced AI-powered invoice extraction and automated reconciliation are planned enhancements and should not be considered implemented unless separately completed and tested.
+> **Note:** This project is under development. Purchase-order matching against real PO data, and automated reconciliation, are not built yet.
 
 ## 🛠️ Tech Stack
 
@@ -77,7 +86,29 @@ cd INVOICE
 npm install
 ```
 
-### 3. Start the Application
+### 3. Enable AI Extraction (optional)
+
+Choose one provider and set its key before starting the server.
+
+**Free: Google Gemini.** Get a key at [Google AI Studio](https://aistudio.google.com/apikey); no card is needed.
+
+```bash
+export GEMINI_API_KEY=your-key
+```
+
+Free-tier limits are low and meant for testing, and Google may use free-tier data to improve its products. Use sample invoices, not confidential ones.
+
+**Paid: Anthropic Claude.**
+
+```bash
+export ANTHROPIC_API_KEY=sk-ant-...
+```
+
+If both keys are set, Claude is used. Set `LEDGERAI_PROVIDER=gemini` or `LEDGERAI_PROVIDER=claude` to choose. To change the model, set `LEDGERAI_GEMINI_MODEL` (default `gemini-flash-latest`) or `LEDGERAI_MODEL` (default `claude-opus-5-5`).
+
+Without a key the app still works, and you enter the invoice fields by hand.
+
+### 4. Start the Application
 
 ```bash
 npm run dev
@@ -89,7 +120,7 @@ http://127.0.0.1:5173
 
 Keep the terminal running while using the application.
 
-### 4. Build for Production
+### 5. Build for Production
 
 ```bash
 npm run build
@@ -110,7 +141,13 @@ npm start
 | GET | `/api/auth/me` | Check the current session |
 | POST | `/api/auth/logout` | Log out |
 | GET | `/api/invoices` | Retrieve invoices |
-| POST | `/api/invoices` | Upload an invoice |
+| POST | `/api/invoices/extract` | Read invoice fields from a file with AI (file is not stored) |
+| POST | `/api/invoices` | Upload an invoice; runs validation |
+| PATCH | `/api/invoices/:invoiceId/status` | Approve, reject, reopen or mark paid |
+| GET | `/api/config` | Whether AI extraction is enabled |
+| GET | `/api/purchase-orders` | List POs with billed and remaining amounts |
+| POST | `/api/purchase-orders` | Add one PO, or `{ "purchaseOrders": [...] }` to import many |
+| PATCH | `/api/purchase-orders/:poId` | Close or reopen a PO |
 | GET | `/api/uploads/:invoiceId` | Retrieve an uploaded invoice file |
 
 Invoice endpoints require authentication.
@@ -135,12 +172,14 @@ For production use, additional security testing, HTTPS, access controls, backups
 ## 🗺️ Roadmap
 
 - [ ] Complete and test authentication workflows.
-- [ ] Improve invoice review and approval workflows.
+- [x] Invoice review and approval workflow.
 - [ ] Develop vendor management features.
-- [ ] Build Purchase Orders and Reports modules.
-- [ ] Integrate AI-powered invoice data extraction.
-- [ ] Add duplicate invoice detection.
-- [ ] Implement invoice-to-purchase-order matching.
+- [x] Build Purchase Orders module.
+- [ ] Build Reports module.
+- [x] Integrate AI-powered invoice data extraction.
+- [x] Add duplicate invoice detection.
+- [x] GSTIN checksum and GST arithmetic validation.
+- [x] Implement invoice-to-purchase-order matching.
 - [ ] Develop automated reconciliation.
 - [ ] Add testing and production deployment support.
 

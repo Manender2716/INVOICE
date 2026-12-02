@@ -1,7 +1,7 @@
 import StatusBadge from "./StatusBadge";
 import ConfBar from "./ConfBar";
 import { I } from "./icons";
-import { inr } from "../data/mockData";
+import { inr, shortDate } from "../utils/format";
 
 export default function InvoiceTable({
   rows,
@@ -50,7 +50,7 @@ export default function InvoiceTable({
               className="border-b border-slate-100 hover:bg-slate-50"
             >
               <td className="px-5 py-3 font-medium text-slate-800">
-                {inv.id}
+                {inv.invoiceNumber || inv.id}
               </td>
 
               <td className="px-3 py-3">
@@ -68,11 +68,11 @@ export default function InvoiceTable({
               )}
 
               <td className="px-3 py-3 text-slate-500">
-                {inv.date}
+                {shortDate(inv.invoiceDate)}
               </td>
 
               <td className="px-3 py-3 text-slate-500">
-                {inv.po}
+                {inv.po || "—"}
               </td>
 
               <td className="px-3 py-3">
@@ -80,7 +80,11 @@ export default function InvoiceTable({
               </td>
 
               <td className="px-3 py-3">
-                <ConfBar v={inv.conf} />
+                {inv.extractedByAi ? (
+                  <ConfBar v={inv.conf} />
+                ) : (
+                  <span className="text-xs text-slate-400">Manual</span>
+                )}
               </td>
 
               <td className="px-5 py-3 text-right">

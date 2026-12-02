@@ -1,5 +1,6 @@
 import { useState } from "react";
 import StatusBadge from "../components/StatusBadge";
+import { validateInvoice } from "../utils/validation";
 
 export default function SupplierPreflight() {
   const [form, setForm] = useState({
@@ -18,40 +19,23 @@ export default function SupplierPreflight() {
     setHasRun(false);
     setShared(false);
   };
-  const hasValidAmounts =
-    [form.subtotal, form.tax, form.total].every(
-      (value) => value.trim() !== "",
-    ) &&
-    [form.subtotal, form.tax, form.total].every((value) =>
-      Number.isFinite(Number(value)),
-    );
-  const checks = [
-    ["Invoice number is present", Boolean(form.invoiceNumber.trim())],
-    [
-      "Purchase order is recognized",
-      [
-        "PO-4471",
-        "PO-4488",
-        "PO-4502",
-        "PO-4510",
-        "PO-4515",
-        "PO-4519",
-      ].includes(form.poNumber.trim().toUpperCase()),
-    ],
-    [
-      "Supplier GSTIN format is valid",
-      /^[0-9]{2}[A-Z0-9]{13}$/.test(form.gstin.trim().toUpperCase()),
-    ],
-    [
-      "Subtotal + tax equals total",
-      hasValidAmounts &&
-        Number(form.subtotal) >= 0 &&
-        Number(form.tax) >= 0 &&
-        Math.abs(
-          Number(form.subtotal) + Number(form.tax) - Number(form.total),
-        ) < 1,
-    ],
-  ];
+  // Same rules the buyer's system runs on receipt. A supplier must also
+  // include a GSTIN and the buyer's PO, so warnings on those block sharing.
+  const mustPass = new Set(["required", "gstin", "math", "po"]);
+  const checks = validateInvoice({
+    vendor: form.vendor,
+    invoiceNumber: form.invoiceNumber,
+    gstin: form.gstin,
+    poNumber: form.poNumber,
+    subtotal: form.subtotal,
+    gst: form.tax,
+    amount: form.total,
+  })
+    .filter((check) => check.id !== "duplicate" && check.id !== "dates")
+    .map((check) => [
+      check.status === "pass" ? check.label : `${check.label} — ${check.detail}`,
+      check.status === "pass" || (check.status === "warn" && !mustPass.has(check.id)),
+    ]);
   const isReady = checks.every(([, passed]) => passed);
   const inputClass =
     "w-full border border-slate-200 rounded-lg px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";

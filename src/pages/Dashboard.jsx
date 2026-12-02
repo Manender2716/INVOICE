@@ -1,6 +1,6 @@
 import StatCard from "../components/StatCard";
 import InvoiceTable from "../components/InvoiceTable";
-import { inr } from "../data/mockData";
+import { inr } from "../utils/format";
 
 export default function Dashboard({
   openReview,

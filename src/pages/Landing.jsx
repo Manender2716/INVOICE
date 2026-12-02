@@ -1,7 +1,14 @@
 import StatusBadge from "../components/StatusBadge";
 import ConfBar from "../components/ConfBar";
 import { I } from "../components/icons";
-import { sampleInvoices, inr } from "../data/mockData";
+import { inr } from "../utils/format";
+
+// Illustrative rows for the marketing preview only.
+const sampleInvoices = [
+  { id: "s1", vendor: "Tata Steel Ltd", amount: 482000, po: "PO-4471", conf: 97 },
+  { id: "s2", vendor: "Infosys BPM", amount: 118000, po: "PO-4488", conf: 94 },
+  { id: "s3", vendor: "Mahindra Logistics", amount: 63720, po: "PO-4502", conf: 81 },
+];
 
 export default function Landing({ goApp, goSupplier, goLogin }) {
   const nav = ["Product", "How it works", "Pricing"];

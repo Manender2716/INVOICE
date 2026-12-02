@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from "node:crypto";
-import { existsSync, mkdirSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +7,8 @@ import Database from "better-sqlite3";
 import express from "express";
 import multer from "multer";
 import { createServer as createViteServer } from "vite";
+import { extractInvoice, extractionAvailable, extractionProvider, ExtractionError } from "./extract.mjs";
+import { normalizeInvoiceNumber, normalizeVendor, statusFromChecks, validateGstin, validateInvoice } from "./src/utils/validation.js";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(process.env.LEDGERAI_DATA_DIR || path.join(rootDir, "data"));
@@ -55,13 +57,115 @@ database.exec(`
   CREATE INDEX IF NOT EXISTS sessions_expiry_idx ON sessions(expires_at);
 `);
 
+// Additive migrations for databases created before these columns existed.
+const invoiceColumns = new Set(database.prepare("PRAGMA table_info(invoices)").all().map((column) => column.name));
+for (const [name, definition] of [
+  ["gstin", "TEXT NOT NULL DEFAULT ''"],
+  ["subtotal", "REAL"],
+  ["due_date", "TEXT NOT NULL DEFAULT ''"],
+  ["file_hash", "TEXT NOT NULL DEFAULT ''"],
+  ["confidence", "INTEGER NOT NULL DEFAULT 0"],
+  ["extracted_by_ai", "INTEGER NOT NULL DEFAULT 0"],
+  ["checks", "TEXT NOT NULL DEFAULT '[]'"],
+  ["reviewed_at", "TEXT NOT NULL DEFAULT ''"],
+]) {
+  if (!invoiceColumns.has(name)) database.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`);
+}
+database.exec(`
+  CREATE INDEX IF NOT EXISTS invoices_user_hash_idx ON invoices(user_id, file_hash);
+  CREATE TABLE IF NOT EXISTS purchase_orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    po_number TEXT NOT NULL,
+    po_key TEXT NOT NULL,
+    vendor TEXT NOT NULL,
+    gstin TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Open',
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, po_key)
+  );
+`);
+
 database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
 
 const app = express();
 app.disable("x-powered-by");
 app.use(express.json({ limit: "1mb" }));
+app.use((req, _res, next) => {
+  req.body ??= {}; // Express 5 leaves body undefined when no parser ran
+  next();
+});
+
+// Security headers. frame-ancestors/X-Frame-Options stop other sites embedding the app (clickjacking).
+app.use((_req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("X-Frame-Options", "SAMEORIGIN");
+  res.setHeader("Content-Security-Policy", "frame-ancestors 'self'; base-uri 'self'; object-src 'none'");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  if (isProduction) res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  next();
+});
+
+// Reject state-changing API calls sent by another website (CSRF defence in depth on top of SameSite cookies).
+app.use("/api", (req, res, next) => {
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) return next();
+  const origin = req.headers.origin;
+  if (origin) {
+    let originHost = "";
+    try { originHost = new URL(origin).host; } catch { /* malformed origin */ }
+    if (originHost !== req.headers.host) return res.status(403).json({ error: "Cross-site request blocked." });
+  }
+  next();
+});
+
+// Small in-memory fixed-window rate limiter (single-process deployment).
+const rateBuckets = new Map();
+function rateLimit({ windowMs, max, key, message }) {
+  return (req, res, next) => {
+    const id = `${windowMs}:${max}:${key(req)}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(id);
+    if (!bucket || bucket.resetAt <= now) bucket = { count: 0, resetAt: now + windowMs };
+    bucket.count += 1;
+    rateBuckets.set(id, bucket);
+    if (bucket.count > max) {
+      res.setHeader("Retry-After", Math.ceil((bucket.resetAt - now) / 1000));
+      return res.status(429).json({ error: message });
+    }
+    next();
+  };
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [id, bucket] of rateBuckets) if (bucket.resetAt <= now) rateBuckets.delete(id);
+}, 10 * 60 * 1000).unref();
+
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10,
+  key: (req) => `login:${req.ip}:${String(req.body.email || "").trim().toLowerCase()}`,
+  message: "Too many sign-in attempts. Try again in 15 minutes.",
+});
+const loginIpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 50, key: (req) => `login-ip:${req.ip}`,
+  message: "Too many sign-in attempts. Try again in 15 minutes.",
+});
+const registerLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, max: 10, key: (req) => `register:${req.ip}`,
+  message: "Too many accounts created from this network. Try again later.",
+});
+// AI calls cost money (or free-tier quota), so cap them per user.
+const extractLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000, max: 30, key: (req) => `extract:${req.user.id}`,
+  message: "AI extraction limit reached (30 per hour). Enter the fields manually or try later.",
+});
 
 const passwordHash = (password, salt) => scryptSync(password, salt, 64).toString("hex");
+// Hashed for unknown emails so a failed login takes the same time either way (no account enumeration by timing).
+const dummySalt = randomBytes(16).toString("hex");
+const dummyHash = passwordHash(randomBytes(16).toString("hex"), dummySalt);
 const sessionHash = (sessionId) => createHash("sha256").update(sessionId).digest("hex");
 const sessionIdFromRequest = (req) => {
   const cookie = req.headers.cookie?.split(";").map((part) => part.trim())
@@ -108,7 +212,7 @@ function requireUser(req, res, next) {
   next();
 }
 
-app.post("/api/auth/register", (req, res) => {
+app.post("/api/auth/register", registerLimiter, (req, res) => {
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid work email." });
@@ -131,15 +235,15 @@ app.post("/api/auth/register", (req, res) => {
   res.status(201).json({ user: issueSession(res, user) });
 });
 
-app.post("/api/auth/login", (req, res) => {
+app.post("/api/auth/login", loginIpLimiter, loginLimiter, (req, res) => {
   const email = typeof req.body.email === "string" ? req.body.email.trim().toLowerCase() : "";
   const password = typeof req.body.password === "string" ? req.body.password : "";
   const user = database.prepare("SELECT * FROM users WHERE email = ?").get(email);
-  if (!user || password.length > 256) return res.status(401).json({ error: "Email or password is incorrect." });
+  if (password.length > 256) return res.status(401).json({ error: "Email or password is incorrect." });
 
-  const actualHash = Buffer.from(passwordHash(password, user.password_salt), "hex");
-  const expectedHash = Buffer.from(user.password_hash, "hex");
-  if (!timingSafeEqual(actualHash, expectedHash)) return res.status(401).json({ error: "Email or password is incorrect." });
+  const actualHash = Buffer.from(passwordHash(password, user?.password_salt ?? dummySalt), "hex");
+  const expectedHash = Buffer.from(user?.password_hash ?? dummyHash, "hex");
+  if (!timingSafeEqual(actualHash, expectedHash) || !user) return res.status(401).json({ error: "Email or password is incorrect." });
 
   const now = new Date().toISOString();
   database.prepare("UPDATE users SET last_login_at = ?, sign_in_count = sign_in_count + 1 WHERE id = ?").run(now, user.id);
@@ -159,21 +263,35 @@ app.post("/api/auth/logout", (req, res) => {
   res.status(204).end();
 });
 
+const invoiceToClient = (row) => ({
+  id: row.id,
+  invoiceNumber: row.invoice_number,
+  vendor: row.vendor,
+  gstin: row.gstin,
+  amount: row.amount,
+  subtotal: row.subtotal,
+  gst: row.gst,
+  invoiceDate: row.invoice_date.slice(0, 10),
+  dueDate: row.due_date,
+  po: row.po_number,
+  status: row.status,
+  conf: row.confidence,
+  extractedByAi: Boolean(row.extracted_by_ai),
+  checks: JSON.parse(row.checks || "[]"),
+  reviewedAt: row.reviewed_at,
+  createdAt: row.created_at,
+  fileName: row.file_name,
+  fileUrl: `/api/uploads/${row.id}`,
+});
+
+app.get("/api/config", (_req, res) => {
+  res.json({ aiExtraction: extractionAvailable(), aiProvider: extractionProvider() });
+});
+
 app.get("/api/invoices", requireUser, (req, res) => {
   const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at DESC")
     .all(req.user.id);
-  res.json({ invoices: rows.map((row) => ({
-    id: row.id,
-    vendor: row.vendor,
-    amount: row.amount,
-    gst: row.gst,
-    date: new Date(row.invoice_date).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-    po: row.po_number,
-    status: row.status,
-    conf: 0,
-    fileName: row.file_name,
-    fileUrl: `/api/uploads/${row.id}`,
-  })) });
+  res.json({ invoices: rows.map(invoiceToClient) });
 });
 
 const allowedFiles = new Map([
@@ -182,74 +300,276 @@ const allowedFiles = new Map([
   [".jpg", new Set(["image/jpeg"])],
   [".jpeg", new Set(["image/jpeg"])],
 ]);
+const fileFilter = (_req, file, callback) => {
+  const extension = path.extname(file.originalname).toLowerCase();
+  if (!allowedFiles.get(extension)?.has(file.mimetype)) return callback(new Error("Upload a PDF, PNG, or JPG invoice."));
+  callback(null, true);
+};
 const upload = multer({
   storage: multer.diskStorage({
     destination: (_req, _file, callback) => callback(null, uploadDir),
     filename: (_req, file, callback) => callback(null, `${randomUUID()}${path.extname(file.originalname).toLowerCase()}`),
   }),
   limits: { fileSize: 10 * 1024 * 1024, files: 1 },
-  fileFilter: (_req, file, callback) => {
-    const extension = path.extname(file.originalname).toLowerCase();
-    if (!allowedFiles.get(extension)?.has(file.mimetype)) return callback(new Error("Upload a PDF, PNG, or JPG invoice."));
-    callback(null, true);
-  },
+  fileFilter,
 });
+// The browser-supplied MIME type can be faked, so also check the file's leading bytes.
+const fileSignatures = {
+  ".pdf": [[0x25, 0x50, 0x44, 0x46, 0x2d]], // %PDF-
+  ".png": [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]],
+  ".jpg": [[0xff, 0xd8, 0xff]],
+  ".jpeg": [[0xff, 0xd8, 0xff]],
+};
+const hasValidSignature = (buffer, originalName) =>
+  (fileSignatures[path.extname(originalName).toLowerCase()] || [])
+    .some((signature) => signature.every((byte, index) => buffer[index] === byte));
+const invalidFileMessage = "This file is not a real PDF, PNG, or JPG.";
+
+// Extraction reads the file in memory and does not keep it.
+const extractUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1 }, fileFilter });
+
+app.post("/api/invoices/extract", requireUser, extractLimiter, (req, res, next) => {
+  extractUpload.single("invoice")(req, res, (error) => error ? next(error) : next());
+}, async (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Choose an invoice file to read." });
+  if (!hasValidSignature(req.file.buffer, req.file.originalname)) return res.status(400).json({ error: invalidFileMessage });
+  if (!extractionAvailable()) return res.status(503).json({ error: "AI extraction is not configured on this server. Enter the fields manually." });
+  try {
+    res.json({ fields: await extractInvoice(req.file.buffer, req.file.mimetype) });
+  } catch (error) {
+    if (error instanceof ExtractionError) return res.status(error.status).json({ error: error.message });
+    throw error;
+  }
+});
+
+const text = (value, max) => (typeof value === "string" ? value.trim().slice(0, max) : "");
+const optionalAmount = (value) => (value === undefined || value === "" ? null : Number(value));
+const isoDate = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : "");
+
+// When re-checking an existing invoice, `self` excludes it and limits comparison to invoices uploaded before it.
+const FAR_FUTURE = "9999";
+function findDuplicates(userId, { vendor, invoiceNumber, fileHash }, self = { id: "", createdAt: FAR_FUTURE }) {
+  const duplicates = [];
+  const sameFile = database.prepare("SELECT id FROM invoices WHERE user_id = ? AND file_hash = ? AND id != ? AND created_at < ?")
+    .get(userId, fileHash, self.id, self.createdAt);
+  if (sameFile) duplicates.push({ id: sameFile.id, reason: "Identical file already uploaded" });
+  const wantedNumber = normalizeInvoiceNumber(invoiceNumber);
+  const wantedVendor = normalizeVendor(vendor);
+  const candidates = database.prepare("SELECT id, vendor, invoice_number FROM invoices WHERE user_id = ? AND status != 'Rejected' AND id != ? AND created_at < ?")
+    .all(userId, self.id, self.createdAt);
+  for (const row of candidates) {
+    if (row.id === sameFile?.id) continue;
+    if (normalizeInvoiceNumber(row.invoice_number) === wantedNumber && normalizeVendor(row.vendor) === wantedVendor) {
+      duplicates.push({ id: row.id, reason: `Invoice ${invoiceNumber} from this vendor already exists` });
+    }
+  }
+  return duplicates;
+}
+
+// PO register lookup for matching. `billed` counts earlier, non-rejected invoices on the same PO,
+// so the first invoice in gets the balance.
+function purchaseOrderLookup(userId, poNumber, self = { id: "", createdAt: FAR_FUTURE }) {
+  const registerEmpty = !database.prepare("SELECT 1 FROM purchase_orders WHERE user_id = ? LIMIT 1").get(userId);
+  const key = normalizeInvoiceNumber(poNumber);
+  if (registerEmpty || !key) return { registerEmpty, po: null, billed: 0 };
+  const row = database.prepare("SELECT * FROM purchase_orders WHERE user_id = ? AND po_key = ?").get(userId, key);
+  const billed = database.prepare("SELECT po_number, amount FROM invoices WHERE user_id = ? AND status != 'Rejected' AND id != ? AND created_at < ?")
+    .all(userId, self.id, self.createdAt)
+    .filter((invoice) => normalizeInvoiceNumber(invoice.po_number) === key)
+    .reduce((sum, invoice) => sum + invoice.amount, 0);
+  const po = row && { poNumber: row.po_number, vendor: row.vendor, gstin: row.gstin, amount: row.amount, status: row.status };
+  return { registerEmpty, po: po || null, billed };
+}
+
+const rowToFields = (row) => ({
+  vendor: row.vendor, invoiceNumber: row.invoice_number, poNumber: row.po_number, gstin: row.gstin,
+  invoiceDate: row.invoice_date.slice(0, 10), dueDate: row.due_date, amount: row.amount, gst: row.gst, subtotal: row.subtotal,
+});
+
+// Re-run checks on invoices still awaiting a decision, e.g. after a PO is added or another invoice is rejected.
+// Approved, Paid and Rejected invoices keep the checks they were decided on.
+function recheckOpenInvoices(userId) {
+  const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? AND status IN ('Pending Review', 'Exception') ORDER BY created_at")
+    .all(userId);
+  const update = database.prepare("UPDATE invoices SET checks = ?, status = ? WHERE id = ?");
+  database.transaction(() => {
+    for (const row of rows) {
+      const self = { id: row.id, createdAt: row.created_at };
+      const fields = rowToFields(row);
+      const checks = validateInvoice(fields, {
+        duplicates: findDuplicates(userId, { ...fields, fileHash: row.file_hash }, self),
+        po: purchaseOrderLookup(userId, row.po_number, self),
+      });
+      update.run(JSON.stringify(checks), statusFromChecks(checks), row.id);
+    }
+  })();
+}
 
 app.post("/api/invoices", requireUser, (req, res, next) => {
   upload.single("invoice")(req, res, (error) => error ? next(error) : next());
 }, (req, res) => {
   if (!req.file) return res.status(400).json({ error: "Choose an invoice file to upload." });
-  const vendor = typeof req.body.vendor === "string" ? req.body.vendor.trim().slice(0, 160) : "";
-  const invoiceNumber = typeof req.body.invoiceNumber === "string" ? req.body.invoiceNumber.trim().slice(0, 80) : "";
-  const poNumber = typeof req.body.poNumber === "string" ? req.body.poNumber.trim().slice(0, 80) : "";
-  const amount = Number(req.body.amount);
-  const gst = Number(req.body.gst || 0);
-  if (!vendor || !invoiceNumber || !Number.isFinite(amount) || amount < 0 || !Number.isFinite(gst) || gst < 0) {
+  try {
+    saveInvoice(req, res);
+  } catch (error) {
+    if (existsSync(req.file.path)) unlinkSync(req.file.path);
+    throw error;
+  }
+});
+
+function saveInvoice(req, res) {
+  const fileBytes = readFileSync(req.file.path);
+  if (!hasValidSignature(fileBytes, req.file.originalname)) {
+    unlinkSync(req.file.path);
+    return res.status(400).json({ error: invalidFileMessage });
+  }
+  const fields = {
+    vendor: text(req.body.vendor, 160),
+    invoiceNumber: text(req.body.invoiceNumber, 80),
+    poNumber: text(req.body.poNumber, 80),
+    gstin: text(req.body.gstin, 20).toUpperCase(),
+    invoiceDate: isoDate(req.body.invoiceDate),
+    dueDate: isoDate(req.body.dueDate),
+    amount: Number(req.body.amount),
+    gst: Number(req.body.gst || 0),
+    subtotal: optionalAmount(req.body.subtotal),
+  };
+  const amountsValid = [fields.amount, fields.gst, fields.subtotal ?? 0].every((value) => Number.isFinite(value) && value >= 0);
+  if (!fields.vendor || !fields.invoiceNumber || !amountsValid) {
     unlinkSync(req.file.path);
     return res.status(400).json({ error: "Enter a vendor, invoice number, and valid non-negative amounts." });
   }
 
+  const fileHash = createHash("sha256").update(fileBytes).digest("hex");
+  const checks = validateInvoice(fields, {
+    duplicates: findDuplicates(req.user.id, { ...fields, fileHash }),
+    po: purchaseOrderLookup(req.user.id, fields.poNumber),
+  });
+  const confidence = Number(req.body.confidence);
+  const now = new Date().toISOString();
   const invoice = {
     id: `INV-${randomUUID().slice(0, 8).toUpperCase()}`,
     userId: req.user.id,
-    vendor,
-    invoiceNumber,
-    amount,
-    gst,
-    invoiceDate: new Date().toISOString(),
-    poNumber,
-    status: "Pending Review",
+    ...fields,
+    invoiceDate: fields.invoiceDate || now.slice(0, 10),
+    status: statusFromChecks(checks),
     fileName: path.basename(req.file.originalname).slice(0, 180),
     filePath: req.file.path,
-    createdAt: new Date().toISOString(),
+    fileHash,
+    confidence: Number.isFinite(confidence) ? Math.max(0, Math.min(100, Math.round(confidence))) : 0,
+    extractedByAi: req.body.extractedByAi === "true" ? 1 : 0,
+    checks: JSON.stringify(checks),
+    createdAt: now,
   };
-  try {
-    database.prepare(`INSERT INTO invoices (id, user_id, vendor, invoice_number, amount, gst, invoice_date, po_number, status, file_name, file_path, created_at)
-      VALUES (@id, @userId, @vendor, @invoiceNumber, @amount, @gst, @invoiceDate, @poNumber, @status, @fileName, @filePath, @createdAt)`)
-      .run(invoice);
-  } catch (error) {
-    unlinkSync(req.file.path);
-    throw error;
-  }
-  res.status(201).json({ invoice: {
-    id: invoice.id,
-    vendor: invoice.vendor,
-    amount: invoice.amount,
-    gst: invoice.gst,
-    date: new Date(invoice.invoiceDate).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" }),
-    po: invoice.poNumber,
-    status: invoice.status,
-    conf: 0,
-    fileName: invoice.fileName,
-    fileUrl: `/api/uploads/${invoice.id}`,
-  } });
+  database.prepare(`INSERT INTO invoices (id, user_id, vendor, invoice_number, amount, gst, subtotal, gstin, invoice_date, due_date,
+      po_number, status, file_name, file_path, file_hash, confidence, extracted_by_ai, checks, created_at)
+    VALUES (@id, @userId, @vendor, @invoiceNumber, @amount, @gst, @subtotal, @gstin, @invoiceDate, @dueDate,
+      @poNumber, @status, @fileName, @filePath, @fileHash, @confidence, @extractedByAi, @checks, @createdAt)`)
+    .run(invoice);
+  const row = database.prepare("SELECT * FROM invoices WHERE id = ?").get(invoice.id);
+  res.status(201).json({ invoice: invoiceToClient(row) });
+}
+
+const reviewStatuses = new Set(["Approved", "Rejected", "Paid", "Pending Review"]);
+app.patch("/api/invoices/:invoiceId/status", requireUser, (req, res) => {
+  const status = text(req.body.status, 40);
+  if (!reviewStatuses.has(status)) return res.status(400).json({ error: "Unknown status." });
+  const row = database.prepare("SELECT * FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
+  if (!row) return res.status(404).json({ error: "Invoice not found." });
+  if (status === "Paid" && row.status !== "Approved") return res.status(409).json({ error: "Only approved invoices can be marked as paid." });
+  database.prepare("UPDATE invoices SET status = ?, reviewed_at = ? WHERE id = ?").run(status, new Date().toISOString(), row.id);
+  // Rejecting or reopening changes how much of a PO is billed, which can change other invoices' checks.
+  recheckOpenInvoices(req.user.id);
+  res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id)) });
 });
+
+// ---------- Purchase orders ----------
+
+const purchaseOrderToClient = (row, invoices) => {
+  const linked = invoices.filter((invoice) => normalizeInvoiceNumber(invoice.po_number) === row.po_key && invoice.status !== "Rejected");
+  const billed = linked.reduce((sum, invoice) => sum + invoice.amount, 0);
+  return {
+    id: row.id,
+    poNumber: row.po_number,
+    vendor: row.vendor,
+    gstin: row.gstin,
+    amount: row.amount,
+    description: row.description,
+    status: row.status,
+    createdAt: row.created_at,
+    billed,
+    remaining: row.amount - billed,
+    invoiceCount: linked.length,
+  };
+};
+
+function listPurchaseOrders(userId) {
+  const invoices = database.prepare("SELECT po_number, amount, status FROM invoices WHERE user_id = ?").all(userId);
+  return database.prepare("SELECT * FROM purchase_orders WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId).map((row) => purchaseOrderToClient(row, invoices));
+}
+
+function parsePurchaseOrder(input) {
+  const poNumber = text(input?.poNumber, 80);
+  const vendor = text(input?.vendor, 160);
+  const gstin = text(input?.gstin, 20).toUpperCase();
+  const amount = Number(input?.amount);
+  if (!poNumber || !normalizeInvoiceNumber(poNumber)) return { error: "PO number is required." };
+  if (!vendor) return { error: "Vendor is required." };
+  if (!Number.isFinite(amount) || amount <= 0) return { error: "PO value must be a positive amount." };
+  if (gstin && !validateGstin(gstin).ok) return { error: `GSTIN ${gstin} is not valid.` };
+  return { po: { poNumber, poKey: normalizeInvoiceNumber(poNumber), vendor, gstin, amount, description: text(input?.description, 300) } };
+}
+
+app.get("/api/purchase-orders", requireUser, (req, res) => {
+  res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
+});
+
+// Accepts one PO, or { purchaseOrders: [...] } for CSV import. Existing PO numbers are skipped, not overwritten.
+app.post("/api/purchase-orders", requireUser, (req, res) => {
+  const items = Array.isArray(req.body.purchaseOrders) ? req.body.purchaseOrders : [req.body];
+  if (items.length === 0 || items.length > 1000) return res.status(400).json({ error: "Send between 1 and 1000 purchase orders." });
+
+  const insert = database.prepare(`INSERT INTO purchase_orders (id, user_id, po_number, po_key, vendor, gstin, amount, description, created_at)
+    VALUES (@id, @userId, @poNumber, @poKey, @vendor, @gstin, @amount, @description, @createdAt)
+    ON CONFLICT (user_id, po_key) DO NOTHING`);
+  const skipped = [];
+  let created = 0;
+  database.transaction(() => {
+    items.forEach((item, index) => {
+      const { po, error } = parsePurchaseOrder(item);
+      const label = text(item?.poNumber, 80) || `row ${index + 1}`;
+      if (error) return skipped.push({ poNumber: label, reason: error });
+      const result = insert.run({ ...po, id: randomUUID(), userId: req.user.id, createdAt: new Date().toISOString() });
+      if (result.changes) created += 1;
+      else skipped.push({ poNumber: po.poNumber, reason: "Already exists." });
+    });
+  })();
+
+  if (created === 0 && items.length === 1) return res.status(400).json({ error: skipped[0].reason });
+  if (created) recheckOpenInvoices(req.user.id);
+  res.status(created ? 201 : 200).json({ created, skipped, purchaseOrders: listPurchaseOrders(req.user.id) });
+});
+
+app.patch("/api/purchase-orders/:poId", requireUser, (req, res) => {
+  const status = text(req.body.status, 20);
+  if (!["Open", "Closed"].includes(status)) return res.status(400).json({ error: "Status must be Open or Closed." });
+  const result = database.prepare("UPDATE purchase_orders SET status = ? WHERE id = ? AND user_id = ?")
+    .run(status, req.params.poId, req.user.id);
+  if (!result.changes) return res.status(404).json({ error: "Purchase order not found." });
+  recheckOpenInvoices(req.user.id);
+  res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
+});
+
 
 app.get("/api/uploads/:invoiceId", requireUser, (req, res) => {
   const invoice = database.prepare("SELECT file_path, file_name FROM invoices WHERE id = ? AND user_id = ?")
     .get(req.params.invoiceId, req.user.id);
   if (!invoice || !existsSync(invoice.file_path)) return res.status(404).json({ error: "Invoice file not found." });
-  res.type(path.extname(invoice.file_name)).sendFile(invoice.file_path);
+  const extension = path.extname(invoice.file_name).toLowerCase();
+  if (extension !== ".pdf") res.setHeader("Content-Security-Policy", "default-src 'none'; img-src 'self'; sandbox");
+  res.setHeader("Cache-Control", "private, no-store");
+  res.type(extension).sendFile(invoice.file_path);
 });
 
 app.use((error, _req, res, _next) => {
@@ -258,6 +578,7 @@ app.use((error, _req, res, _next) => {
     return res.status(400).json({ error: message });
   }
   if (error.message === "Upload a PDF, PNG, or JPG invoice.") return res.status(400).json({ error: error.message });
+  if (error.type === "entity.parse.failed" || error.type === "entity.too.large") return res.status(400).json({ error: "Invalid request body." });
   console.error(error);
   res.status(500).json({ error: "Something went wrong. Please try again." });
 });

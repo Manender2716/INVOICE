@@ -16,6 +16,7 @@ export default function InvoicesPage({
     "Approved",
     "Exception",
     "Paid",
+    "Rejected",
   ];
 
   const rows = invoices.filter(
@@ -25,6 +26,9 @@ export default function InvoicesPage({
         .toLowerCase()
         .includes(q.toLowerCase()) ||
         invoice.id
+          .toLowerCase()
+          .includes(q.toLowerCase()) ||
+        (invoice.invoiceNumber || "")
           .toLowerCase()
           .includes(q.toLowerCase()))
   );
