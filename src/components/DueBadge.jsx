@@ -15,7 +15,7 @@ export default function DueBadge({ invoice, info = dueInfo(invoice) }) {
   return (
     <span
       className={`text-xs whitespace-nowrap ${lateTone}`}
-      title={info.assumed && info.dueDate ? `No due date on the invoice; assuming 30-day terms (${info.dueDate})` : undefined}
+      title={info.assumed && info.dueDate ? `No due date on the invoice; assuming ${info.termsDays}-day terms (${info.dueDate})` : undefined}
     >
       {info.label}
       {info.assumed && info.outstanding && info.dueDate ? "*" : ""}

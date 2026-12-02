@@ -28,7 +28,10 @@ function App() {
   const [invoices, setInvoices] = useState([]);
 
   const [authChecking, setAuthChecking] = useState(true);
-  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiStatus, setAiStatus] = useState({ aiExtraction: false, aiProvider: null });
+  const [settings, setSettings] = useState({
+    companyName: "", companyGstin: "", paymentTermsDays: 30, requireCleanApproval: false, highValueThreshold: 0,
+  });
 
   const [loginMode, setLoginMode] = useState("register");
   const [pendingView, setPendingView] = useState("dashboard");
@@ -37,18 +40,22 @@ function App() {
     let active = true;
 
     requestJson("/api/config")
-      .then((config) => active && setAiEnabled(config.aiExtraction))
+      .then((config) => active && setAiStatus(config))
       .catch(() => {});
 
     requestJson("/api/auth/me")
       .then(async ({ user }) => {
         if (!user) return;
 
-        const result = await requestJson("/api/invoices");
+        const [result, saved] = await Promise.all([
+          requestJson("/api/invoices"),
+          requestJson("/api/settings"),
+        ]);
 
         if (active) {
           setCurrentUser(user);
           setInvoices(result.invoices);
+          setSettings(saved.settings);
           setScreen("app");
         }
       })
@@ -83,10 +90,14 @@ function App() {
       }
     );
 
-    const result = await requestJson("/api/invoices");
+    const [result, saved] = await Promise.all([
+      requestJson("/api/invoices"),
+      requestJson("/api/settings"),
+    ]);
 
     setCurrentUser(user);
     setInvoices(result.invoices);
+    setSettings(saved.settings);
     setView(pendingView);
     setScreen("app");
   };
@@ -224,6 +235,7 @@ function App() {
         view={view}
         setView={changeView}
         currentUser={currentUser}
+        companyName={settings.companyName}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
@@ -238,6 +250,7 @@ function App() {
             <Dashboard
               invoices={invoices}
               openReview={openReview}
+              termsDays={settings.paymentTermsDays}
             />
           )}
 
@@ -258,6 +271,7 @@ function App() {
               invoice={reviewInvoice}
               back={() => changeView("invoices")}
               onStatusChange={handleStatusChange}
+              settings={settings}
             />
           )}
 
@@ -265,7 +279,18 @@ function App() {
             <VendorsPage invoices={invoices} />
           )}
 
-          {view === "settings" && <SettingsPage />}
+          {view === "settings" && (
+            <SettingsPage
+              settings={settings}
+              currentUser={currentUser}
+              aiStatus={aiStatus}
+              onSaved={async (saved) => {
+                setSettings(saved);
+                // Terms and checks changed server-side; reload invoices.
+                await refreshInvoices();
+              }}
+            />
+          )}
 
           {view === "purchase orders" && (
             <PurchaseOrdersPage
@@ -283,7 +308,7 @@ function App() {
         <UploadModal
           onClose={() => setShowUpload(false)}
           onUpload={handleUpload}
-          aiEnabled={aiEnabled}
+          aiEnabled={aiStatus.aiExtraction}
         />
       )}
     </div>

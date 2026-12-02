@@ -3,6 +3,7 @@ import StatusBadge from "../components/StatusBadge";
 import ConfBar from "../components/ConfBar";
 import DueBadge from "../components/DueBadge";
 import { dueInfo } from "../utils/dueDates";
+import { supplyType } from "../utils/validation";
 import { inr, shortDate } from "../utils/format";
 
 const checkStyles = {
@@ -11,7 +12,7 @@ const checkStyles = {
   fail: ["✕", "text-rose-700"],
 };
 
-export default function ReviewPage({ invoice, back, onStatusChange }) {
+export default function ReviewPage({ invoice, back, onStatusChange, settings = {} }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const inv = invoice;
@@ -27,6 +28,9 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
 
   const checks = inv.checks || [];
   const failures = checks.filter((check) => check.status === "fail");
+  // Mirrors the server rule; the server enforces it either way.
+  const approvalBlocked = Boolean(settings.requireCleanApproval) && failures.length > 0;
+  const supply = supplyType(inv.gstin, settings.companyGstin);
   const setStatus = async (status) => {
     if (status === "Approved" && failures.length &&
       !window.confirm(`This invoice has ${failures.length} failed check(s). Approve anyway?`)) return;
@@ -44,7 +48,17 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
   const due = dueInfo(inv);
   const details = [
     ["Vendor", inv.vendor],
-    ["Supplier GSTIN", inv.gstin || "—"],
+    [
+      "Supplier GSTIN",
+      <>
+        {inv.gstin || "—"}
+        {supply && (
+          <span className="block text-xs font-normal text-slate-500">
+            {supply === "intra" ? "Intra-state supply · CGST + SGST" : "Inter-state supply · IGST"}
+          </span>
+        )}
+      </>,
+    ],
     ["Invoice number", inv.invoiceNumber || inv.id],
     ["PO number", inv.po || "—"],
     ["Invoice date", shortDate(inv.invoiceDate)],
@@ -53,7 +67,7 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
       <>
         {due.dueDate ? shortDate(due.dueDate) : "—"}
         {due.assumed && due.dueDate && (
-          <span className="block text-xs font-normal text-slate-500">assumed 30-day terms</span>
+          <span className="block text-xs font-normal text-slate-500">assumed {due.termsDays}-day terms (Settings)</span>
         )}
         <span className="block"><DueBadge invoice={inv} info={due} /></span>
       </>,
@@ -140,7 +154,8 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
             ) : (
               <button
                 onClick={() => setStatus("Approved")}
-                disabled={Boolean(busy) || decided}
+                disabled={Boolean(busy) || decided || approvalBlocked}
+                title={approvalBlocked ? "Your settings require every check to pass before approval" : undefined}
                 className="flex-1 bg-emerald-600 text-white py-2 rounded-lg text-sm font-medium hover:bg-emerald-700 disabled:opacity-50"
               >
                 {busy === "Approved" ? "Saving…" : "Approve"}
@@ -163,6 +178,11 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
               </button>
             )}
           </div>
+          {approvalBlocked && !decided && (
+            <p className="text-xs text-slate-500 mt-2">
+              Approval is turned off for invoices with failed checks (Settings → Invoice rules). Fix the issue or reject the invoice.
+            </p>
+          )}
         </div>
       </div>
     </div>
