@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { CtaBand, PageHero, Section, SoonBadge } from "./PublicLayout";
+import { buttonPrimary, buttonSecondary, CtaBand, PageHero, Section, SoonBadge, Tick } from "./PublicLayout";
 
 // Plans are listed with what is built today; unbuilt items are marked "soon".
 const plans = [
@@ -68,18 +68,18 @@ export default function PricingPage({ goApp }) {
 
   return (
     <>
-      <PageHero eyebrow="Pricing" title="Simple pricing that grows with you">
+      <PageHero title="Pay for the invoices you check">
         Start free. Upgrade when your invoice volume does.
       </PageHero>
 
-      <div className="flex justify-center -mt-2 mb-2">
-        <div role="group" aria-label="Billing period" className="inline-flex bg-slate-100 rounded-lg p-1 text-sm">
-          {[["Monthly", false], ["Yearly · 2 months free", true]].map(([label, value]) => (
+      <div className="max-w-6xl mx-auto px-6">
+        <div role="group" aria-label="Billing period" className="inline-flex border border-ink/20 bg-white rounded-md p-0.5 text-sm">
+          {[["Monthly", false], ["Yearly, 2 months free", true]].map(([label, value]) => (
             <button
               key={label}
               onClick={() => setYearly(value)}
               aria-pressed={yearly === value}
-              className={`px-4 py-1.5 rounded-md ${yearly === value ? "bg-white shadow-sm font-medium" : "text-slate-600"}`}
+              className={`px-4 py-1.5 rounded-[4px] ${yearly === value ? "bg-ink text-white font-medium" : "text-ink-soft hover:text-ink"}`}
             >
               {label}
             </button>
@@ -94,29 +94,29 @@ export default function PricingPage({ goApp }) {
             return (
               <div
                 key={plan.name}
-                className={`rounded-2xl p-6 flex flex-col ${plan.highlight ? "border-2 border-slate-900 shadow-lg relative" : "border border-slate-200"}`}
+                className={`sheet p-6 flex flex-col relative ${plan.highlight ? "border-2 border-stamp" : ""}`}
               >
                 {plan.highlight && (
-                  <span className="absolute -top-3 left-6 bg-slate-900 text-white text-xs font-medium px-2.5 py-1 rounded-full">
+                  <span className="absolute -top-3 left-6 bg-stamp text-white text-xs font-semibold px-2.5 py-1 rounded">
                     Most popular
                   </span>
                 )}
-                <h3 className="text-lg font-semibold">{plan.name}</h3>
-                <p className="text-sm text-slate-600 mt-1 min-h-10">{plan.blurb}</p>
+                <h3 className="text-xl font-bold">{plan.name}</h3>
+                <p className="text-sm text-ink-soft mt-1 min-h-10">{plan.blurb}</p>
                 <p className="mt-5">
-                  <span className="text-4xl font-bold">{amount}</span>
-                  <span className="text-sm text-slate-500 ml-1">{period}</span>
+                  <span className="text-4xl font-extrabold tracking-tight figures">{amount}</span>
+                  <span className="text-sm text-ink-soft ml-1">{period}</span>
                 </p>
                 <button
                   onClick={goApp}
-                  className={`mt-5 py-2.5 rounded-lg text-sm font-medium ${plan.highlight ? "bg-slate-900 text-white hover:bg-slate-800" : "border border-slate-300 hover:bg-slate-50"}`}
+                  className={`mt-5 ${plan.highlight ? buttonPrimary : buttonSecondary}`}
                 >
                   {plan.cta}
                 </button>
-                <ul className="mt-6 space-y-2.5 text-sm flex-1">
+                <ul className="mt-6 pt-5 border-t border-ruling space-y-2.5 text-[15px] flex-1">
                   {plan.features.map(([feature, soon]) => (
-                    <li key={feature} className={`flex gap-2 ${soon ? "text-slate-500" : "text-slate-700"}`}>
-                      <span className={soon ? "text-slate-300" : "text-emerald-600"}>✓</span>
+                    <li key={feature} className={`flex gap-2 ${soon ? "text-ink-soft" : "text-ink"}`}>
+                      {soon ? <span className="w-5 shrink-0" /> : <Tick status="pass" />}
                       <span>
                         {feature}
                         {soon && <SoonBadge />}
@@ -128,21 +128,21 @@ export default function PricingPage({ goApp }) {
             );
           })}
         </div>
-        <p className="text-center text-xs text-slate-500 mt-6">All prices in INR, excluding 18% GST.</p>
+        <p className="text-sm text-ink-soft mt-6">All prices in INR, excluding 18% GST.</p>
       </Section>
 
-      <Section title="Pricing questions" className="border-t border-slate-200">
-        <dl className="max-w-3xl mx-auto grid md:grid-cols-2 gap-x-10 gap-y-6">
+      <Section title="Pricing questions" className="border-t border-ruling">
+        <dl className="max-w-4xl grid md:grid-cols-2 gap-x-12 gap-y-8">
           {faqs.map(([question, answer]) => (
             <div key={question}>
-              <dt className="font-medium">{question}</dt>
-              <dd className="text-sm text-slate-600 mt-1">{answer}</dd>
+              <dt className="font-semibold">{question}</dt>
+              <dd className="text-ink-soft mt-1 leading-relaxed">{answer}</dd>
             </div>
           ))}
         </dl>
       </Section>
 
-      <CtaBand title="Start free — no card needed." goApp={goApp} />
+      <CtaBand title="Start free. No card needed." goApp={goApp} />
     </>
   );
 }

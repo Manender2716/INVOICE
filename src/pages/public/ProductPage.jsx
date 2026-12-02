@@ -1,25 +1,24 @@
 import ConfBar from "../../components/ConfBar";
 import { inr } from "../../utils/format";
-import { CheckRow, CtaBand, PageHero, Section, SoonBadge } from "./PublicLayout";
+import { CheckRow, CtaBand, PageHero, Section, SoonBadge, Tick } from "./PublicLayout";
 
-function Feature({ eyebrow, title, points, children, flip = false }) {
+// Each feature is an entry in the ledger: the account head in the left column, the detail beside it.
+function Feature({ eyebrow, title, points, children }) {
   return (
-    <div className="grid md:grid-cols-2 gap-10 items-center py-10 border-t border-slate-100 first:border-0">
-      <div className={flip ? "md:order-2" : ""}>
-        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">{eyebrow}</p>
-        <h3 className="text-2xl font-semibold mt-2">{title}</h3>
-        <ul className="mt-4 space-y-2 text-sm text-slate-700">
+    <div className="grid lg:grid-cols-[12rem_1fr_1fr] gap-6 lg:gap-10 py-12 border-t border-ruling first:border-t-2 first:border-ink">
+      <p className="font-semibold text-stamp lg:pt-1.5">{eyebrow}</p>
+      <div>
+        <h3 className="text-2xl font-bold tracking-[-0.01em] leading-tight">{title}</h3>
+        <ul className="mt-5 space-y-2.5 text-ink-soft leading-relaxed">
           {points.map((point) => (
             <li key={point} className="flex gap-2">
-              <span className="text-emerald-600">✓</span>
+              <Tick status="pass" className="mt-0.5" />
               {point}
             </li>
           ))}
         </ul>
       </div>
-      <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-        <div className="bg-white rounded-xl border border-slate-200 p-5">{children}</div>
-      </div>
+      <div className="sheet p-5 self-start">{children}</div>
     </div>
   );
 }
@@ -35,7 +34,7 @@ const sampleFields = [
 export default function ProductPage({ goApp }) {
   return (
     <>
-      <PageHero eyebrow="Product" title="Everything between receiving an invoice and paying it">
+      <PageHero title="Everything between receiving an invoice and paying it">
         Connected tools that turn a pile of PDFs into checked, matched, payment-ready invoices.
       </PageHero>
 
@@ -57,11 +56,11 @@ export default function ProductPage({ goApp }) {
           <div className="grid grid-cols-2 gap-3">
             {sampleFields.map(([label, value, uncertain]) => (
               <div key={label} className="text-xs">
-                <p className="text-slate-500">
+                <p className="text-ink-soft">
                   {label}
-                  {uncertain && <span className="text-amber-600"> · verify</span>}
+                  {uncertain && <span className="text-caution"> · verify</span>}
                 </p>
-                <p className={`mt-1 border rounded-md px-2 py-1.5 text-sm ${uncertain ? "border-amber-400 bg-amber-50" : "border-slate-200"}`}>
+                <p className={`mt-1 border rounded-md px-2 py-1.5 text-sm ${uncertain ? "border-caution/50 bg-caution/5" : "border-ruling"}`}>
                   {value}
                 </p>
               </div>
@@ -70,7 +69,6 @@ export default function ProductPage({ goApp }) {
         </Feature>
 
         <Feature
-          flip
           eyebrow="Validation engine"
           title="Seven checks on every invoice"
           points={[
@@ -109,15 +107,15 @@ export default function ProductPage({ goApp }) {
             const used = Math.min(100, (billed / value) * 100);
             const over = billed > value;
             return (
-              <div key={po} className="py-2 border-b border-slate-100 last:border-0 text-sm">
+              <div key={po} className="py-2 border-b border-ruling last:border-0 text-sm">
                 <div className="flex justify-between">
-                  <span className="font-medium">{po} <span className="font-normal text-slate-500">· {vendor}</span></span>
+                  <span className="font-medium">{po} <span className="font-normal text-ink-soft">· {vendor}</span></span>
                   <span>{inr(value)}</span>
                 </div>
-                <div className="h-1.5 bg-slate-100 rounded-full overflow-hidden mt-1.5">
-                  <div className={`h-full rounded-full ${over ? "bg-rose-500" : used >= 90 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${used}%` }} />
+                <div className="h-1.5 bg-ruling/60 rounded-full overflow-hidden mt-1.5">
+                  <div className={`h-full rounded-full ${over ? "bg-margin" : used >= 90 ? "bg-caution" : "bg-rule"}`} style={{ width: `${used}%` }} />
                 </div>
-                <p className={`text-xs mt-1 ${over ? "text-rose-700" : "text-slate-500"}`}>
+                <p className={`text-xs mt-1 ${over ? "text-margin" : "text-ink-soft"}`}>
                   {inr(billed)} billed · {over ? `${inr(billed - value)} over` : `${inr(value - billed)} left`}
                 </p>
               </div>
@@ -126,7 +124,6 @@ export default function ProductPage({ goApp }) {
         </Feature>
 
         <Feature
-          flip
           eyebrow="Payment tracking"
           title="Know what's due before it's late"
           points={[
@@ -137,13 +134,13 @@ export default function ProductPage({ goApp }) {
           ]}
         >
           <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 p-3"><p>Overdue</p><p className="text-base font-semibold">{inr(129800)}</p></div>
-            <div className="rounded-lg border border-amber-200 bg-amber-50 text-amber-800 p-3"><p>Next 7 days</p><p className="text-base font-semibold">{inr(82600)}</p></div>
-            <div className="rounded-lg border border-slate-200 p-3"><p>Later</p><p className="text-base font-semibold">{inr(35400)}</p></div>
+            <div className="rounded-md border border-margin/30 bg-margin/5 text-margin p-3"><p>Overdue</p><p className="text-base font-semibold">{inr(129800)}</p></div>
+            <div className="rounded-md border border-caution/30 bg-caution/5 text-caution p-3"><p>Next 7 days</p><p className="text-base font-semibold">{inr(82600)}</p></div>
+            <div className="rounded-md border border-ruling p-3"><p>Later</p><p className="text-base font-semibold">{inr(35400)}</p></div>
           </div>
-          <div className="mt-3 text-sm divide-y divide-slate-100">
-            <p className="flex justify-between py-2"><span>Shree Ganesh Steels</span><span className="text-rose-700 text-xs">8 days overdue</span></p>
-            <p className="flex justify-between py-2"><span>Kaveri Logistics</span><span className="text-amber-700 text-xs">Due in 1 day</span></p>
+          <div className="mt-3 text-sm divide-y divide-ruling">
+            <p className="flex justify-between py-2"><span>Shree Ganesh Steels</span><span className="text-margin text-xs">8 days overdue</span></p>
+            <p className="flex justify-between py-2"><span>Kaveri Logistics</span><span className="text-caution text-xs">Due in 1 day</span></p>
           </div>
         </Feature>
 
@@ -159,18 +156,17 @@ export default function ProductPage({ goApp }) {
           ]}
         >
           <div className="grid grid-cols-3 gap-2 text-xs">
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 p-3"><p>Matched</p><p className="text-base font-semibold">42</p></div>
-            <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 p-3"><p>Not in 2B</p><p className="text-base font-semibold">{inr(18900)}</p></div>
-            <div className="rounded-lg border border-amber-200 bg-amber-50 text-amber-800 p-3"><p>Mismatch</p><p className="text-base font-semibold">3</p></div>
+            <div className="rounded-md border border-rule/30 bg-rule/5 text-rule p-3"><p>Matched</p><p className="text-base font-semibold">42</p></div>
+            <div className="rounded-md border border-margin/30 bg-margin/5 text-margin p-3"><p>Not in 2B</p><p className="text-base font-semibold">{inr(18900)}</p></div>
+            <div className="rounded-md border border-caution/30 bg-caution/5 text-caution p-3"><p>Mismatch</p><p className="text-base font-semibold">3</p></div>
           </div>
-          <div className="mt-3 text-sm divide-y divide-slate-100">
-            <p className="flex justify-between py-2"><span>Shree Ganesh Steels · SG/1187</span><span className="text-rose-700 text-xs">Not reported by supplier</span></p>
-            <p className="flex justify-between py-2"><span>Kaveri Logistics · KL-0412</span><span className="text-amber-700 text-xs">GST differs by {inr(540)}</span></p>
+          <div className="mt-3 text-sm divide-y divide-ruling">
+            <p className="flex justify-between py-2"><span>Shree Ganesh Steels · SG/1187</span><span className="text-margin text-xs">Not reported by supplier</span></p>
+            <p className="flex justify-between py-2"><span>Kaveri Logistics · KL-0412</span><span className="text-caution text-xs">GST differs by {inr(540)}</span></p>
           </div>
         </Feature>
 
         <Feature
-          flip
           eyebrow="Review & approval"
           title="Decide with everything in one place"
           points={[
@@ -182,10 +178,10 @@ export default function ProductPage({ goApp }) {
           ]}
         >
           <div className="flex gap-2">
-            <span className="flex-1 text-center bg-emerald-600 text-white py-2 rounded-lg text-sm font-medium">Approve</span>
-            <span className="flex-1 text-center border border-rose-300 text-rose-700 py-2 rounded-lg text-sm font-medium">Reject</span>
+            <span className="flex-1 text-center bg-rule text-white py-2 rounded-md text-sm font-medium">Approve</span>
+            <span className="flex-1 text-center border border-margin/40 text-margin py-2 rounded-md text-sm font-medium">Reject</span>
           </div>
-          <p className="text-xs text-slate-500 mt-3">“This invoice has 1 failed check. Approve anyway?”</p>
+          <p className="text-xs text-ink-soft mt-3">“This invoice has 1 failed check. Approve anyway?”</p>
         </Feature>
 
         <Feature
@@ -197,15 +193,15 @@ export default function ProductPage({ goApp }) {
             "Vendors that have used more than one GSTIN are flagged for review",
           ]}
         >
-          <div className="text-sm divide-y divide-slate-100">
-            <p className="flex justify-between py-2"><span>Northwind Metals · 12 invoices</span><span className="text-slate-600">₹8,42,500</span></p>
-            <p className="flex justify-between py-2"><span>Bluepeak Logistics · 7 invoices</span><span className="text-slate-600">₹2,15,300</span></p>
-            <p className="flex justify-between py-2"><span>Kavya Office Supplies · 4 invoices</span><span className="text-amber-700 text-xs">2 GSTINs used</span></p>
+          <div className="text-sm divide-y divide-ruling">
+            <p className="flex justify-between py-2"><span>Northwind Metals · 12 invoices</span><span className="text-ink-soft">₹8,42,500</span></p>
+            <p className="flex justify-between py-2"><span>Bluepeak Logistics · 7 invoices</span><span className="text-ink-soft">₹2,15,300</span></p>
+            <p className="flex justify-between py-2"><span>Kavya Office Supplies · 4 invoices</span><span className="text-caution text-xs">2 GSTINs used</span></p>
           </div>
         </Feature>
       </Section>
 
-      <Section title="On the roadmap" subtitle="Not available yet — listed so you know what's coming." className="border-t border-slate-200">
+      <Section title="Not built yet" subtitle="Listed so you know what's planned. None of these are available today." className="border-t border-ruling">
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
           {[
             ["Email reminders", "A daily summary of what's due, overdue and waiting for approval."],
@@ -213,9 +209,9 @@ export default function ProductPage({ goApp }) {
             ["Teams & roles", "Uploader, approver and admin roles with approval limits."],
             ["TDS deduction", "Work out tax deducted at source and the net amount to pay each vendor."],
           ].map(([title, text]) => (
-            <div key={title} className="border border-dashed border-slate-300 rounded-xl p-4">
+            <div key={title} className="border border-dashed border-ink/25 rounded-md bg-white/50 p-4">
               <p className="font-medium">{title}<SoonBadge /></p>
-              <p className="text-slate-600 mt-1">{text}</p>
+              <p className="text-ink-soft mt-1">{text}</p>
             </div>
           ))}
         </div>

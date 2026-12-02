@@ -6,3 +6,61 @@
   .scrollx{ overflow-x:auto; }
   ::-webkit-scrollbar{ height:8px; width:8px; }
   ::-webkit-scrollbar-thumb{ background:#cbd5e1; border-radius:8px; }
+
+/* ---------- Public site: "Passed for payment" ----------
+   Borrowed from an Indian accounts office: ruled account-book paper, an auditor's
+   green and red ticks in the margin, the violet stamp-pad stamp, double-underlined totals. */
+@theme {
+  --color-ink: #1b2233;
+  --color-ink-soft: #4a5468;
+  --color-paper: #f3f6f2;
+  --color-ruling: #d3ded5;
+  --color-rule: #2f6b4f;
+  --color-margin: #b8322a;
+  --color-caution: #8a5a00;
+  --color-stamp: #5b3fa0;
+  --color-stamp-deep: #47308a;
+  --font-ledger: "Schibsted Grotesk", system-ui, sans-serif;
+}
+
+@layer components {
+.ledger { font-family: var(--font-ledger); background: var(--color-paper); color: var(--color-ink); }
+.ledger :focus-visible { outline: 2px solid var(--color-stamp); outline-offset: 3px; border-radius: 3px; }
+.figures { font-variant-numeric: lining-nums; }
+.total-line { border-bottom: 3px double currentColor; padding-bottom: 1px; }
+
+/* A sheet of paper: hairline edge, a lifted shadow only at the bottom. */
+.sheet { background: #fff; border: 1px solid #dfe6e0; border-radius: 2px;
+  box-shadow: 0 1px 0 #d3ded5, 0 18px 30px -22px rgb(27 34 51 / .45); }
+
+/* Account-book ruling with the red double margin line. */
+.ruled { background-image:
+  linear-gradient(to right, transparent 3.25rem, rgb(184 50 42 / .55) 3.25rem, rgb(184 50 42 / .55) calc(3.25rem + 1px),
+    transparent calc(3.25rem + 1px), transparent calc(3.25rem + 4px), rgb(184 50 42 / .55) calc(3.25rem + 4px),
+    rgb(184 50 42 / .55) calc(3.25rem + 5px), transparent calc(3.25rem + 5px)),
+  repeating-linear-gradient(to bottom, transparent 0 1.75rem, var(--color-ruling) 1.75rem calc(1.75rem + 1px)); }
+.ruled-row { height: 1.75rem; line-height: 1.75rem; }
+
+/* The rubber stamp. */
+.stamp { display: inline-block; color: var(--color-stamp); border: 3px solid currentColor; border-radius: 6px;
+  padding: .35rem .8rem .3rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; line-height: 1.05;
+  text-align: center; outline: 1.5px solid currentColor; outline-offset: 3px; mix-blend-mode: multiply;
+  filter: url(#ink-rough); opacity: .88; transform: rotate(-9deg); }
+.stamp small { display: block; font-size: .62em; letter-spacing: .12em; font-weight: 700; margin-top: .2rem; }
+.stamp.held { color: var(--color-margin); transform: rotate(7deg); }
+
+}
+
+/* One orchestrated moment: ticks land down the margin, then the stamp comes down. */
+@keyframes tick-in { from { opacity: 0; transform: scale(.4) rotate(-20deg); } to { opacity: 1; transform: none; } }
+@keyframes stamp-down {
+  0% { opacity: 0; transform: rotate(var(--r)) scale(1.9); }
+  70% { opacity: .95; transform: rotate(var(--r)) scale(.96); }
+  100% { opacity: .88; transform: rotate(var(--r)) scale(1); } }
+.tick { animation: tick-in .28s cubic-bezier(.3,1.6,.6,1) both; animation-delay: calc(var(--i) * 380ms + 300ms); }
+.stamp.landing { --r: -9deg; animation: stamp-down .34s cubic-bezier(.5,0,.75,0) both; animation-delay: calc(var(--n) * 380ms + 650ms); }
+.stamp.landing.held { --r: 7deg; }
+.check-note { animation: tick-in .2s ease-out both; animation-delay: calc(var(--i) * 380ms + 420ms); }
+@media (prefers-reduced-motion: reduce) {
+  .tick, .stamp.landing, .check-note { animation: none; }
+}
