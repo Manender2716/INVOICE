@@ -7,9 +7,11 @@ export default function InvoicesPage({
   invoices,
   openReview,
   openUpload,
+  initialFilter = "All",
+  initialQuery = "",
 }) {
-  const [filter, setFilter] = useState("All");
-  const [q, setQ] = useState("");
+  const [filter, setFilter] = useState(initialFilter);
+  const [q, setQ] = useState(initialQuery);
 
   const tabs = [
     "All",
@@ -33,18 +35,12 @@ export default function InvoicesPage({
       ? dueFilters[filter](dueInfo(invoice))
       : invoice.status === filter);
 
+  const needle = q.trim().toLowerCase();
   const rows = invoices.filter(
     (invoice) =>
       matchesTab(invoice) &&
-      (invoice.vendor
-        .toLowerCase()
-        .includes(q.toLowerCase()) ||
-        invoice.id
-          .toLowerCase()
-          .includes(q.toLowerCase()) ||
-        (invoice.invoiceNumber || "")
-          .toLowerCase()
-          .includes(q.toLowerCase()))
+      [invoice.vendor, invoice.id, invoice.invoiceNumber, invoice.gstin, invoice.po]
+        .some((value) => String(value || "").toLowerCase().includes(needle))
   );
 
   if (dueFilters[filter]) {
@@ -77,7 +73,7 @@ export default function InvoicesPage({
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              placeholder="Search invoice # or vendor"
+              placeholder="Search invoice #, vendor, GSTIN or PO"
               className="outline-none w-48"
             />
           </div>

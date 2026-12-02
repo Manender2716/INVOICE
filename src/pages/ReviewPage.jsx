@@ -2,6 +2,8 @@ import { useState } from "react";
 import StatusBadge from "../components/StatusBadge";
 import ConfBar from "../components/ConfBar";
 import DueBadge from "../components/DueBadge";
+import InvoiceActivity from "../components/InvoiceActivity";
+import InvoiceEditForm from "../components/InvoiceEditForm";
 import { dueInfo } from "../utils/dueDates";
 import { supplyType } from "../utils/validation";
 import { inr, shortDate } from "../utils/format";
@@ -12,9 +14,16 @@ const checkStyles = {
   fail: ["✕", "text-rose-700"],
 };
 
-export default function ReviewPage({ invoice, back, onStatusChange, settings = {} }) {
+export default function ReviewPage({ invoice, back, onStatusChange, onEdit, onDelete, settings = {} }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [editingId, setEditingId] = useState(invoice?.id);
+  // Leave edit mode when a different invoice is opened.
+  if (invoice?.id !== editingId) {
+    setEditingId(invoice?.id);
+    setEditing(false);
+  }
   const inv = invoice;
   if (!inv)
     return (
@@ -76,6 +85,24 @@ export default function ReviewPage({ invoice, back, onStatusChange, settings = {
     ["GST", inr(inv.gst)],
   ];
   const decided = ["Approved", "Rejected", "Paid"].includes(inv.status);
+  const canEdit = !["Paid", "Rejected"].includes(inv.status);
+  const canDelete = inv.status !== "Paid";
+  const saveEdit = async (form) => {
+    await onEdit(inv.id, form);
+    setEditing(false);
+  };
+  const remove = async () => {
+    const reason = window.prompt(`Delete invoice ${inv.invoiceNumber || inv.id} from ${inv.vendor}? This can't be undone, but the deletion stays in the activity log.\n\nReason (optional):`);
+    if (reason === null) return;
+    setBusy("delete");
+    setError("");
+    try {
+      await onDelete(inv.id, reason);
+    } catch (deleteError) {
+      setError(deleteError.message);
+      setBusy("");
+    }
+  };
 
   return (
     <div className="p-6 space-y-4">
@@ -102,7 +129,19 @@ export default function ReviewPage({ invoice, back, onStatusChange, settings = {
               <p className="text-2xl font-semibold">{inr(inv.amount)}</p>
             </div>
             <div className="text-right space-y-1">
-              <StatusBadge s={inv.status} />
+              <div className="flex items-center justify-end gap-2">
+                {!editing && canEdit && (
+                  <button onClick={() => setEditing(true)} className="text-xs border border-slate-300 px-2.5 py-1 rounded-lg hover:bg-slate-50">
+                    Edit
+                  </button>
+                )}
+                {!editing && canDelete && (
+                  <button onClick={remove} disabled={Boolean(busy)} className="text-xs border border-rose-200 text-rose-700 px-2.5 py-1 rounded-lg hover:bg-rose-50 disabled:opacity-50">
+                    {busy === "delete" ? "Deleting…" : "Delete"}
+                  </button>
+                )}
+                <StatusBadge s={inv.status} />
+              </div>
               {inv.extractedByAi && (
                 <div className="flex items-center justify-end gap-1 text-xs text-slate-500">
                   AI read <ConfBar v={inv.conf} />
@@ -110,14 +149,19 @@ export default function ReviewPage({ invoice, back, onStatusChange, settings = {
               )}
             </div>
           </div>
-          <div className="grid grid-cols-2 gap-3 text-sm">
-            {details.map(([label, value]) => (
-              <div key={label}>
-                <p className="text-xs text-slate-500">{label}</p>
-                <p className="font-medium break-all">{value}</p>
-              </div>
-            ))}
-          </div>
+          {editing ? (
+            <InvoiceEditForm invoice={inv} onSave={saveEdit} onCancel={() => setEditing(false)} />
+          ) : (
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              {details.map(([label, value]) => (
+                <div key={label}>
+                  <p className="text-xs text-slate-500">{label}</p>
+                  <p className="font-medium break-all">{value}</p>
+                </div>
+              ))}
+            </div>
+          )}
+          {inv.status === "Paid" && <p className="text-xs text-slate-500">Paid invoices are locked: they can't be edited or deleted.</p>}
           <div className="border-t border-slate-200 pt-4 space-y-2">
             <p className="text-sm font-semibold mb-1">
               Validation
@@ -142,7 +186,7 @@ export default function ReviewPage({ invoice, back, onStatusChange, settings = {
             })}
           </div>
           {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
-          <div className="flex gap-2 pt-2">
+          <div className={`flex gap-2 pt-2 ${editing ? "hidden" : ""}`}>
             {inv.status === "Approved" ? (
               <button
                 onClick={() => setStatus("Paid")}
@@ -178,13 +222,14 @@ export default function ReviewPage({ invoice, back, onStatusChange, settings = {
               </button>
             )}
           </div>
-          {approvalBlocked && !decided && (
+          {approvalBlocked && !decided && !editing && (
             <p className="text-xs text-slate-500 mt-2">
               Approval is turned off for invoices with failed checks (Settings → Invoice rules). Fix the issue or reject the invoice.
             </p>
           )}
         </div>
       </div>
+      <InvoiceActivity invoiceId={inv.id} version={`${inv.status}|${inv.reviewedAt}|${JSON.stringify(inv.checks)}|${inv.amount}|${inv.vendor}|${inv.invoiceNumber}`} />
     </div>
   );
 }

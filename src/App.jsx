@@ -39,6 +39,8 @@ function App() {
   const [authChecking, setAuthChecking] = useState(true);
   const [aiStatus, setAiStatus] = useState({ aiExtraction: false, aiProvider: null });
   const [settings, setSettings] = useState(DEFAULT_SETTINGS);
+  // Filter/search to open the Invoices page with (from the top-bar search and alerts).
+  const [invoiceView, setInvoiceView] = useState({ filter: "All", query: "", nonce: 0 });
 
   // Public pages set their own titles; reset it inside the app and on the login screen.
   useEffect(() => {
@@ -184,8 +186,30 @@ function App() {
     await refreshInvoices();
   };
 
+  const handleEdit = async (invoiceId, fields) => {
+    const { invoice } = await requestJson(`/api/invoices/${invoiceId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    });
+    setReviewInvoice(invoice);
+    // Other open invoices may have been re-checked (duplicates, PO balances).
+    await refreshInvoices();
+  };
+
+  const handleDelete = async (invoiceId, reason) => {
+    await requestJson(`/api/invoices/${invoiceId}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason }),
+    });
+    changeView("invoices"); // also clears any search left on the Invoices page
+    await refreshInvoices();
+  };
+
   const changeView = (nextView) => {
     setView(nextView);
+    if (nextView === "invoices") setInvoiceView((current) => ({ filter: "All", query: "", nonce: current.nonce + 1 }));
 
     if (nextView !== "review") {
       setReviewInvoice(null);
@@ -258,6 +282,12 @@ function App() {
           title={titles[view] || "Overview"}
           onSignOut={handleSignOut}
           currentUser={currentUser}
+          invoices={invoices}
+          onOpenInvoice={openReview}
+          onShowInvoices={(filter, query) => {
+            setInvoiceView((current) => ({ filter, query, nonce: current.nonce + 1 }));
+            setView("invoices");
+          }}
         />
 
         <div className="flex-1 overflow-y-auto">
@@ -271,6 +301,9 @@ function App() {
 
           {view === "invoices" && (
             <InvoicesPage
+              key={invoiceView.nonce}
+              initialFilter={invoiceView.filter}
+              initialQuery={invoiceView.query}
               invoices={invoices}
               openReview={openReview}
               openUpload={() => setShowUpload(true)}
@@ -286,6 +319,8 @@ function App() {
               invoice={reviewInvoice}
               back={() => changeView("invoices")}
               onStatusChange={handleStatusChange}
+              onEdit={handleEdit}
+              onDelete={handleDelete}
               settings={settings}
             />
           )}
@@ -299,6 +334,11 @@ function App() {
               settings={settings}
               currentUser={currentUser}
               aiStatus={aiStatus}
+              invoiceIds={new Set(invoices.map((invoice) => invoice.id))}
+              onOpenInvoice={(invoiceId) => {
+                const invoice = invoices.find((candidate) => candidate.id === invoiceId);
+                if (invoice) openReview(invoice);
+              }}
               onSaved={async (saved) => {
                 setSettings(saved);
                 // Terms and checks changed server-side; reload invoices.

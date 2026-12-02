@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "node server.mjs",
     "build": "vite build",
-    "start": "NODE_ENV=production node server.mjs"
+    "start": "NODE_ENV=production node server.mjs",
+    "test": "node --test tests/",
+    "reset-password": "node scripts/reset-password.mjs"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.16.0",
