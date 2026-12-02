@@ -68,6 +68,7 @@ for (const [name, definition] of [
   ["extracted_by_ai", "INTEGER NOT NULL DEFAULT 0"],
   ["checks", "TEXT NOT NULL DEFAULT '[]'"],
   ["reviewed_at", "TEXT NOT NULL DEFAULT ''"],
+  ["paid_at", "TEXT NOT NULL DEFAULT ''"],
 ]) {
   if (!invoiceColumns.has(name)) database.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`);
 }
@@ -279,6 +280,7 @@ const invoiceToClient = (row) => ({
   extractedByAi: Boolean(row.extracted_by_ai),
   checks: JSON.parse(row.checks || "[]"),
   reviewedAt: row.reviewed_at,
+  paidAt: row.paid_at,
   createdAt: row.created_at,
   fileName: row.file_name,
   fileUrl: `/api/uploads/${row.id}`,
@@ -477,7 +479,9 @@ app.patch("/api/invoices/:invoiceId/status", requireUser, (req, res) => {
   const row = database.prepare("SELECT * FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
   if (!row) return res.status(404).json({ error: "Invoice not found." });
   if (status === "Paid" && row.status !== "Approved") return res.status(409).json({ error: "Only approved invoices can be marked as paid." });
-  database.prepare("UPDATE invoices SET status = ?, reviewed_at = ? WHERE id = ?").run(status, new Date().toISOString(), row.id);
+  const now = new Date().toISOString();
+  database.prepare("UPDATE invoices SET status = ?, reviewed_at = ?, paid_at = ? WHERE id = ?")
+    .run(status, now, status === "Paid" ? now : "", row.id);
   // Rejecting or reopening changes how much of a PO is billed, which can change other invoices' checks.
   recheckOpenInvoices(req.user.id);
   res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id)) });

@@ -1,5 +1,6 @@
 import StatusBadge from "./StatusBadge";
 import ConfBar from "./ConfBar";
+import DueBadge from "./DueBadge";
 import { I } from "./icons";
 import { inr, shortDate } from "../utils/format";
 
@@ -34,6 +35,7 @@ export default function InvoiceTable({
             )}
 
             <th className="px-3 py-3 font-medium">Date</th>
+            <th className="px-3 py-3 font-medium">Due</th>
             <th className="px-3 py-3 font-medium">PO</th>
             <th className="px-3 py-3 font-medium">Status</th>
             <th className="px-3 py-3 font-medium">Confidence</th>
@@ -69,6 +71,10 @@ export default function InvoiceTable({
 
               <td className="px-3 py-3 text-slate-500">
                 {shortDate(inv.invoiceDate)}
+              </td>
+
+              <td className="px-3 py-3">
+                <DueBadge invoice={inv} />
               </td>
 
               <td className="px-3 py-3 text-slate-500">

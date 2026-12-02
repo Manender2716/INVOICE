@@ -5,6 +5,7 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 ## 🚀 Features
 
 - **Dashboard:** View invoice statistics and workflow summaries.
+- **Payment Due Tracking:** The dashboard shows unpaid invoices that are overdue, due in the next 7 days, or due later, with totals. Invoices are listed most urgent first, and those still awaiting approval are flagged so they can be approved before the due date. The invoice list has a Due column and Overdue / Due this week filters. When an invoice has no due date, 30-day payment terms are assumed and marked with `*`. Paid invoices show whether they were paid on time or late.
 - **User Authentication:** Register and log in using email and password.
 - **Invoice Management:** Upload and view invoices.
 - **AI Invoice Extraction:** Upload a PDF or photo and AI (Google Gemini on the free tier, or Anthropic Claude) reads the vendor, GSTIN, invoice number, dates, PO, subtotal, GST and total. Hard-to-read fields are highlighted so a person confirms them before saving.
@@ -175,6 +176,7 @@ For production use, additional security testing, HTTPS, access controls, backups
 - [x] Invoice review and approval workflow.
 - [ ] Develop vendor management features.
 - [x] Build Purchase Orders module.
+- [x] Payment due-date tracking.
 - [ ] Build Reports module.
 - [x] Integrate AI-powered invoice data extraction.
 - [x] Add duplicate invoice detection.
