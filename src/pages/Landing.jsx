@@ -1,190 +1,147 @@
-import StatusBadge from "../components/StatusBadge";
 import ConfBar from "../components/ConfBar";
-import { I } from "../components/icons";
+import StatusBadge from "../components/StatusBadge";
 import { inr } from "../utils/format";
+import { CheckRow, CtaBand, Section } from "./public/PublicLayout";
 
-// Illustrative rows for the marketing preview only.
-const sampleInvoices = [
-  { id: "s1", vendor: "Tata Steel Ltd", amount: 482000, po: "PO-4471", conf: 97 },
-  { id: "s2", vendor: "Infosys BPM", amount: 118000, po: "PO-4488", conf: 94 },
-  { id: "s3", vendor: "Mahindra Logistics", amount: 63720, po: "PO-4502", conf: 81 },
+// Problems LedgerAI catches — each maps to a real check in src/utils/validation.js.
+const catches = [
+  ["Fake or mistyped GSTINs", "Every GSTIN is verified by format, state code and check digit — so input tax credit isn't lost to a typo."],
+  ["Duplicate invoices", "Caught even when the invoice number or vendor name is written differently, or the same file is uploaded twice."],
+  ["Over-billed purchase orders", "Each invoice is matched to an open PO for the same vendor, with enough balance left."],
+  ["Wrong totals and tax", "Subtotal + GST must equal the total, and the GST rate must match a standard slab."],
+  ["Missed payment dates", "See what's overdue and due this week, and which invoices still need approval first."],
+  ["Unauthorised spend", "Invoices without a PO, or against a closed PO, are flagged before anyone approves them."],
 ];
 
-export default function Landing({ goApp, goSupplier, goLogin }) {
-  const nav = ["Product", "How it works", "Pricing"];
+export default function Landing({ go, goApp, goSupplier }) {
   return (
-    <div className="bg-white text-slate-900">
-      <header className="border-b border-slate-200">
-        <div className="max-w-6xl mx-auto px-6 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2 font-bold text-lg">
-            {I.logo}LedgerAI
-          </div>
-          <nav className="hidden md:flex items-center gap-8 text-sm text-slate-600">
-            {nav.map((n) => (
-              <a key={n} className="hover:text-slate-900 cursor-pointer">
-                {n}
-              </a>
-            ))}
-          </nav>
-          <div className="flex items-center gap-3">
-            <button
-              onClick={goLogin}
-              className="text-sm text-slate-600 hover:text-slate-900"
-            >
-              Login
+    <>
+      <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 grid lg:grid-cols-2 gap-12 items-center">
+        <div>
+          <p className="inline-flex text-xs font-medium text-indigo-700 bg-indigo-50 ring-1 ring-indigo-200 px-3 py-1 rounded-full mb-5">
+            Built for Indian GST invoices
+          </p>
+          <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
+            AI reads your invoices. LedgerAI checks them before you pay.
+          </h1>
+          <p className="text-slate-600 mt-5 text-lg">
+            Upload a PDF or photo. LedgerAI fills in the details, verifies the GSTIN, catches duplicates,
+            matches the purchase order and tracks the due date — so your team only approves invoices that
+            are right.
+          </p>
+          <div className="flex flex-wrap gap-3 mt-8">
+            <button onClick={goApp} className="bg-slate-900 text-white px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-800">
+              Get started free
             </button>
-            <button
-              onClick={goApp}
-              className="text-sm bg-slate-900 text-white px-4 py-2 rounded-lg hover:bg-slate-800"
-            >
-              Get Started
+            <button onClick={() => go("how-it-works")} className="border border-slate-300 px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-50">
+              See how it works
             </button>
           </div>
+          <p className="text-xs text-slate-500 mt-4">
+            Sending invoices instead?{" "}
+            <button onClick={goSupplier} className="text-indigo-600 hover:text-indigo-800 font-medium">
+              Run a free supplier pre-check →
+            </button>
+          </p>
         </div>
-      </header>
 
-      <section className="max-w-4xl mx-auto text-center px-6 pt-20 pb-14">
-        <p className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 bg-indigo-50 ring-1 ring-indigo-200 px-3 py-1 rounded-full mb-6">
-          A shared invoice workspace for buyers and suppliers
-        </p>
-        <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
-          Invoices ready to approve. Payments easier to track.
-        </h1>
-        <p className="text-slate-600 mt-5 text-lg max-w-2xl mx-auto">
-          Suppliers check invoices against buyer requirements before sending.
-          Buyers receive validated invoices with PO, GST, and total checks
-          already attached.
-        </p>
-        <div className="flex items-center justify-center gap-3 mt-8">
-          <button
-            onClick={goSupplier}
-            className="bg-slate-900 text-white px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-800"
-          >
-            Try supplier preflight
-          </button>
-          <button
-            onClick={goApp}
-            className="border border-slate-300 px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-50"
-          >
-            Open buyer workspace
-          </button>
-        </div>
-      </section>
-
-      <section className="max-w-5xl mx-auto px-6 pb-16">
-        <div className="rounded-xl border border-slate-200 shadow-sm bg-slate-50 p-4">
-          <div className="bg-white rounded-lg border border-slate-200 p-4">
-            <div className="flex items-center justify-between mb-3">
-              <p className="text-sm font-semibold">
-                Invoice readiness across both sides
-              </p>
-              <StatusBadge s="Approved" />
-            </div>
-            <div className="grid grid-cols-4 gap-3 text-xs text-slate-500 mb-2">
-              <span>Supplier</span>
-              <span>Invoice total</span>
-              <span>Buyer PO</span>
-              <span>AI checks</span>
-            </div>
-            {sampleInvoices.slice(0, 3).map((inv) => (
-              <div
-                key={inv.id}
-                className="grid grid-cols-4 gap-3 text-sm py-2 border-t border-slate-100 items-center"
-              >
-                <span className="font-medium">{inv.vendor}</span>
-                <span>{inr(inv.amount)}</span>
-                <span className="text-slate-500">{inv.po}</span>
-                <ConfBar v={inv.conf} />
+        {/* Illustrative review card */}
+        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm">
+          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
+            <div className="flex items-start justify-between">
+              <div>
+                <p className="text-xs text-slate-500">Kaveri Logistics · KL/2026/118</p>
+                <p className="text-2xl font-semibold">{inr(59000)}</p>
               </div>
-            ))}
+              <div className="text-right space-y-1">
+                <StatusBadge s="Exception" />
+                <div className="flex items-center justify-end gap-1 text-xs text-slate-500">
+                  AI read <ConfBar v={96} />
+                </div>
+              </div>
+            </div>
+            <div className="space-y-1.5 border-t border-slate-100 pt-3">
+              <CheckRow status="pass" label="Supplier GSTIN is valid" />
+              <CheckRow status="pass" label="Subtotal + GST equals total" />
+              <CheckRow status="pass" label="Not a duplicate of an earlier invoice" />
+              <CheckRow
+                status="fail"
+                label="Matches an open purchase order"
+                detail="Invoice ₹59,000 exceeds the remaining PO balance of ₹40,000."
+              />
+              <CheckRow status="warn" label="Dates are consistent" detail="Due in 2 days — approve before paying." />
+            </div>
           </div>
+          <p className="text-[11px] text-slate-400 text-center mt-2">Illustration with sample data</p>
         </div>
       </section>
 
-      <section className="max-w-5xl mx-auto px-6 py-14 border-t border-slate-200">
-        <h2 className="text-2xl font-semibold text-center mb-10">
-          One clear path from draft to payment
-        </h2>
+      <Section
+        title="What LedgerAI catches"
+        subtitle="Every invoice runs through the same checks the moment it's uploaded. Problems are explained in plain language, with the exact amounts."
+        className="border-t border-slate-200"
+      >
+        <div className="grid md:grid-cols-3 gap-5">
+          {catches.map(([title, text]) => (
+            <div key={title} className="border border-slate-200 rounded-xl p-5">
+              <h3 className="font-semibold mb-1.5">{title}</h3>
+              <p className="text-sm text-slate-600">{text}</p>
+            </div>
+          ))}
+        </div>
+      </Section>
+
+      <Section title="From upload to payment in four steps" className="border-t border-slate-200">
         <div className="grid md:grid-cols-4 gap-6 text-sm">
           {[
-            "Supplier enters or uploads an invoice",
-            "LedgerAI checks buyer rules, PO, and GST",
-            "Both teams resolve exceptions together",
-            "Buyer approves a complete invoice",
-          ].map((s, i) => (
-            <div key={s} className="text-center">
+            ["Upload", "Drop in a PDF or photo of the invoice."],
+            ["AI fills it in", "Vendor, GSTIN, amounts, dates and PO are extracted. You confirm."],
+            ["Checks run", "GSTIN, totals, duplicates, PO balance and dates are verified."],
+            ["Approve & pay", "Approve clean invoices and pay them before they're overdue."],
+          ].map(([title, text], index) => (
+            <div key={title} className="text-center">
               <div className="w-9 h-9 mx-auto rounded-full bg-slate-900 text-white flex items-center justify-center font-semibold mb-3">
-                {i + 1}
+                {index + 1}
               </div>
-              <p className="text-slate-700">{s}</p>
+              <p className="font-medium">{title}</p>
+              <p className="text-slate-600 mt-1">{text}</p>
             </div>
           ))}
         </div>
-      </section>
-
-      <section className="max-w-5xl mx-auto px-6 py-14 border-t border-slate-200">
-        <h2 className="text-2xl font-semibold text-center mb-10">
-          Fewer rejections. Less invoice chasing.
-        </h2>
-        <div className="grid md:grid-cols-3 gap-6">
-          {[
-            [
-              "Supplier-side preflight",
-              "Catch missing details and mismatches before an invoice reaches the buyer.",
-            ],
-            [
-              "Buyer-specific checks",
-              "Validate PO references, GSTIN, tax totals, and required invoice fields.",
-            ],
-            [
-              "Shared exception resolution",
-              "Give both teams one place to clarify a mismatch and attach context.",
-            ],
-            [
-              "Payment-ready packet",
-              "Keep the invoice, validation results, and supporting details together.",
-            ],
-            [
-              "Clear invoice status",
-              "Suppliers see where an invoice stands without chasing email threads.",
-            ],
-            [
-              "Buyer workflow",
-              "Route validated invoices into review with less manual correction.",
-            ],
-          ].map(([t, d]) => (
-            <div key={t} className="border border-slate-200 rounded-xl p-5">
-              <h3 className="font-semibold mb-1.5">{t}</h3>
-              <p className="text-sm text-slate-600">{d}</p>
-            </div>
-          ))}
-        </div>
-      </section>
-
-      <section className="max-w-5xl mx-auto px-6 py-14 border-t border-slate-200 flex items-center gap-4">
-        {I.shield}
-        <p className="text-sm text-slate-600">
-          Data encrypted in transit and at rest. Role-based access, full audit
-          trails, and SOC2-style controls designed in from day one.
+        <p className="text-center mt-8">
+          <button onClick={() => go("how-it-works")} className="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
+            See the full walkthrough →
+          </button>
         </p>
-      </section>
+      </Section>
 
-      <section className="bg-slate-900 text-white text-center py-16">
-        <h2 className="text-2xl font-semibold mb-4">
-          Start with the next invoice you send or receive.
-        </h2>
-        <button
-          onClick={goSupplier}
-          className="bg-white text-slate-900 px-5 py-2.5 rounded-lg text-sm font-medium"
-        >
-          Run a supplier preflight
-        </button>
-      </section>
+      <Section className="border-t border-slate-200">
+        <div className="grid md:grid-cols-2 gap-10 items-center">
+          <div>
+            <h2 className="text-2xl font-semibold">Secure by default</h2>
+            <p className="text-slate-600 mt-3">
+              Your invoices and purchase orders are visible only to your account. AI extraction works with
+              Google Gemini (free tier) or Anthropic Claude, and you can always enter details by hand instead.
+            </p>
+          </div>
+          <ul className="text-sm text-slate-700 space-y-2">
+            {[
+              "Passwords hashed with scrypt; sessions in HTTP-only cookies",
+              "Sign-in attempts and AI usage are rate-limited",
+              "Uploaded files are checked to be real PDFs or images",
+              "Requests from other websites are blocked",
+              "Each account's invoices and POs are isolated from every other account",
+            ].map((item) => (
+              <li key={item} className="flex gap-2">
+                <span className="text-emerald-600">✓</span>
+                {item}
+              </li>
+            ))}
+          </ul>
+        </div>
+      </Section>
 
-      <footer className="border-t border-slate-200 py-8 text-center text-xs text-slate-500">
-        © 2026 LedgerAI. Demo product — not affiliated with any accounting
-        provider.
-      </footer>
-    </div>
+      <CtaBand title="Check your next invoice before you pay it." goApp={goApp} label="Get started free" />
+    </>
   );
 }
