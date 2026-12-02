@@ -10,7 +10,6 @@ export default function Sidebar({
   const items = [
     ["Overview", "grid"],
     ["Invoices", "file"],
-    ["Supplier portal", "upload"],
     ["Review", "check"],
     ["Vendors", "building"],
     ["Purchase Orders", "po"],

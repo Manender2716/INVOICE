@@ -77,7 +77,7 @@ export default function PublicLayout({ page, go, goApp, goLogin, children }) {
           </div>
         </div>
         <p className="max-w-6xl mx-auto px-6 mt-8 text-xs text-slate-400">
-          © 2026 LedgerAI. Demo product — not affiliated with any accounting provider.
+          © 2026 LedgerAI. Not affiliated with any accounting software provider or the GST Network.
         </p>
       </footer>
     </div>

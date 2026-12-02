@@ -22,12 +22,12 @@ LedgerAI is a web-based invoice management application designed to simplify invo
   - date consistency
   - **purchase order matching**: the PO must exist in your register, be open, belong to the same vendor (by name or GSTIN), and have enough balance left. Invoices already billed to it count toward the balance.
   Invoices with a failed check are marked **Exception**.
+- **Review Queue:** The Review page lists every invoice waiting for a decision (Pending Review or Exception), most urgent first: overdue, then soonest due. Filter by failed checks, overdue or due this week, and search by vendor, invoice number, GSTIN or PO.
 - **Invoice Review:** View the document next to its extracted fields and check results, then Approve, Reject, Reopen or Mark as paid. Decisions are saved.
 - **Edit and Delete Invoices:** Correct any field on an invoice and every check runs again. Editing an approved invoice withdraws the approval, so it has to be approved again. You can delete a mistaken upload, with an optional reason. Paid invoices are locked: they can't be edited or deleted.
 - **Notes and Audit Trail:** Each invoice has a "Notes & history" timeline. It records the upload, every edit (old → new value), each approval, rejection or payment, any automatic re-check that changed its status, and your notes. Settings → Activity log shows the whole account, including deletions, settings changes, PO and GSTR-2B imports, and password changes. Entries can't be edited or removed.
 - **Search and Alerts:** The top-bar search finds invoices by number, vendor, GSTIN or PO. Use the arrow keys and Enter, or show every match on the Invoices page. The bell counts overdue invoices and exceptions, and links to what's overdue, due this week, waiting for approval or failing checks.
 - **Your Data:** Settings → Account → Download my data exports everything as one JSON file (no passwords).
-- **Supplier Portal:** Suppliers run the same checks before sending an invoice, so errors are fixed before the buyer rejects it.
 - **Purchase Orders:** Keep a PO register: add POs one at a time or import a CSV (sample in `samples/purchase_orders.csv`). It shows how much of each PO is billed and how much is left, and you can close or reopen POs. When POs change, or an invoice is rejected, open invoices are checked again automatically.
 - **Reports:** Pick a period (this month, last month, this quarter, this or last financial year (April–March), or all time) to see:
   - total spend, GST input credit (with the amount at risk from missing or invalid GSTINs), outstanding amount and on-time payment rate
@@ -51,7 +51,7 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 - **File Upload:** Supports PDF, PNG, and JPG/JPEG invoice files up to 10 MB.
 - **Database Integration:** Store user accounts, sessions, and invoice metadata using SQLite.
 
-> **Note:** This project is under development. Purchase-order matching against real PO data, and automated reconciliation, are not built yet.
+> **Note:** Not built yet: email reminders, Tally/Excel accounting export, team roles, and TDS deduction.
 
 ## 🛠️ Tech Stack
 
@@ -299,7 +299,7 @@ Contributions, suggestions, and feedback are welcome.
 
 ## 📌 Project Status
 
-**Status:** In Development
+**Status:** Working and self-hostable (see Docker above); new features are still being added.
 
 LedgerAI aims to make invoice workflows more organized and efficient through a centralized invoice management platform.
 

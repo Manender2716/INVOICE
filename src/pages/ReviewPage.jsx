@@ -14,7 +14,126 @@ const checkStyles = {
   fail: ["✕", "text-rose-700"],
 };
 
-export default function ReviewPage({ invoice, back, onStatusChange, onEdit, onDelete, settings = {} }) {
+const AWAITING = ["Pending Review", "Exception"];
+const failedCount = (invoice) => (invoice.checks || []).filter((check) => check.status === "fail").length;
+// Most urgent first: overdue, then soonest due, then invoices with no due date; failed checks break ties.
+const urgency = (invoice) => {
+  const due = dueInfo(invoice);
+  return due.days ?? Number.POSITIVE_INFINITY;
+};
+
+/** Invoices waiting for a decision, shown when Review is opened without a specific invoice. */
+function ReviewQueue({ invoices, openReview, back }) {
+  const [filter, setFilter] = useState("All");
+  const [query, setQuery] = useState("");
+  const waiting = invoices.filter((invoice) => AWAITING.includes(invoice.status));
+  const counts = {
+    All: waiting.length,
+    "Failed checks": waiting.filter((invoice) => failedCount(invoice) > 0).length,
+    Overdue: waiting.filter((invoice) => dueInfo(invoice).bucket === "overdue").length,
+    "Due this week": waiting.filter((invoice) => ["today", "week"].includes(dueInfo(invoice).bucket)).length,
+  };
+  const needle = query.trim().toLowerCase();
+  const rows = waiting
+    .filter((invoice) => {
+      const bucket = dueInfo(invoice).bucket;
+      if (filter === "Failed checks") return failedCount(invoice) > 0;
+      if (filter === "Overdue") return bucket === "overdue";
+      if (filter === "Due this week") return bucket === "today" || bucket === "week";
+      return true;
+    })
+    .filter((invoice) => !needle || [invoice.vendor, invoice.invoiceNumber, invoice.id, invoice.gstin, invoice.po]
+      .some((value) => String(value || "").toLowerCase().includes(needle)))
+    .sort((a, b) => urgency(a) - urgency(b) || failedCount(b) - failedCount(a) || String(a.createdAt || "").localeCompare(String(b.createdAt || "")));
+
+  return (
+    <div className="p-6 space-y-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold">Review queue</h2>
+          <p className="text-sm text-slate-500">
+            {waiting.length === 0
+              ? "Nothing is waiting for a decision."
+              : `${waiting.length} invoice${waiting.length === 1 ? "" : "s"} waiting for approval or rejection, most urgent first.`}
+          </p>
+        </div>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search vendor, invoice #, GSTIN, PO"
+          aria-label="Search the review queue"
+          className="w-80 max-w-full border border-slate-300 rounded-lg px-3 py-1.5 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+        />
+      </div>
+      <div className="flex flex-wrap gap-2" role="group" aria-label="Filter the review queue">
+        {Object.entries(counts).map(([name, count]) => (
+          <button
+            key={name}
+            onClick={() => setFilter(name)}
+            aria-pressed={filter === name}
+            className={`text-sm px-3 py-1.5 rounded-lg border ${filter === name ? "bg-slate-900 text-white border-slate-900" : "border-slate-300 hover:bg-slate-50"}`}
+          >
+            {name} <span className={filter === name ? "text-slate-300" : "text-slate-500"}>{count}</span>
+          </button>
+        ))}
+      </div>
+      <div className="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        {rows.length === 0 ? (
+          <div className="p-8 text-center text-sm text-slate-500">
+            {waiting.length === 0 ? (
+              <>
+                You're all caught up.{" "}
+                <button onClick={back} className="text-indigo-600 hover:text-indigo-800 font-medium">See all invoices</button>
+              </>
+            ) : "No invoices match this filter."}
+          </div>
+        ) : (
+          <table className="w-full text-sm">
+            <thead className="text-left text-xs text-slate-500 border-b border-slate-200">
+              <tr>
+                <th className="px-4 py-3 font-medium">Vendor</th>
+                <th className="px-4 py-3 font-medium">Invoice</th>
+                <th className="px-4 py-3 font-medium text-right">Amount</th>
+                <th className="px-4 py-3 font-medium">Due</th>
+                <th className="px-4 py-3 font-medium">Checks</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3"><span className="sr-only">Open</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((invoice) => {
+                const failed = failedCount(invoice);
+                return (
+                  <tr key={invoice.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50 cursor-pointer" onClick={() => openReview(invoice)}>
+                    <td className="px-4 py-3 font-medium">{invoice.vendor}</td>
+                    <td className="px-4 py-3 text-slate-600">{invoice.invoiceNumber || invoice.id}</td>
+                    <td className="px-4 py-3 text-right tabular-nums">{inr(invoice.amount)}</td>
+                    <td className="px-4 py-3"><DueBadge invoice={invoice} /></td>
+                    <td className={`px-4 py-3 ${failed ? "text-rose-700" : "text-emerald-700"}`}>
+                      {failed ? `✕ ${failed} failed` : "✓ All passed"}
+                    </td>
+                    <td className="px-4 py-3"><StatusBadge s={invoice.status} /></td>
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        onClick={(event) => { event.stopPropagation(); openReview(invoice); }}
+                        className="text-indigo-600 hover:text-indigo-800 font-medium"
+                      >
+                        Review →
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export default function ReviewPage({ invoice, invoices = [], openReview, back, onStatusChange, onEdit, onDelete, settings = {} }) {
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -25,15 +144,7 @@ export default function ReviewPage({ invoice, back, onStatusChange, onEdit, onDe
     setEditing(false);
   }
   const inv = invoice;
-  if (!inv)
-    return (
-      <div className="p-6">
-        <button onClick={back} className="text-sm text-slate-500 hover:text-slate-800">
-          ← Back to invoices
-        </button>
-        <p className="mt-6 text-sm text-slate-500">Select an invoice to review.</p>
-      </div>
-    );
+  if (!inv) return <ReviewQueue invoices={invoices} openReview={openReview} back={back} />;
 
   const checks = inv.checks || [];
   const failures = checks.filter((check) => check.status === "fail");

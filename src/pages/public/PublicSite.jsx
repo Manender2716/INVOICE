@@ -24,7 +24,7 @@ const pageFromHash = () => {
   return pages[id] ? id : "home";
 };
 
-export default function PublicSite({ goApp, goSupplier, goLogin }) {
+export default function PublicSite({ goApp, goLogin }) {
   const [page, setPage] = useState(pageFromHash);
 
   useEffect(() => {
@@ -45,7 +45,7 @@ export default function PublicSite({ goApp, goSupplier, goLogin }) {
   const Page = pages[page];
   return (
     <PublicLayout page={page} go={go} goApp={goApp} goLogin={goLogin}>
-      <Page go={go} goApp={goApp} goSupplier={goSupplier} />
+      <Page go={go} goApp={goApp} />
     </PublicLayout>
   );
 }

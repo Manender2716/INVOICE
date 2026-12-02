@@ -24,11 +24,10 @@ const faqs = [
   ["Do I need an AI key?", "No. Without one, you type the fields in yourself and every check still runs. With a free Google Gemini key, or an Anthropic Claude key, fields are filled in for you."],
   ["Is my invoice data used to train AI?", "It depends on the AI provider you configure. Google may use data sent on Gemini's free tier to improve its products, so use sample invoices on the free tier, and a paid tier for confidential ones. Check your provider's terms."],
   ["What if an invoice has no due date?", "LedgerAI assumes 30-day payment terms from the invoice date and marks it with an asterisk, so you know the date wasn't printed on the invoice."],
-  ["Can a supplier check their invoice before sending it?", "Yes. The supplier pre-check runs the same GSTIN, totals and PO-reference rules, so problems are fixed before the invoice reaches you."],
   ["What happens to a duplicate invoice?", "It's marked as an Exception naming the original invoice. Reject it, and it no longer counts toward the PO's billed amount."],
 ];
 
-export default function HowItWorksPage({ goApp, goSupplier }) {
+export default function HowItWorksPage({ goApp }) {
   const [open, setOpen] = useState(0);
   return (
     <>
@@ -74,25 +73,15 @@ export default function HowItWorksPage({ goApp, goSupplier }) {
       </Section>
 
       <Section className="border-t border-slate-200">
-        <div className="grid md:grid-cols-2 gap-6">
+        <div className="max-w-xl">
           <div className="border border-slate-200 rounded-xl p-6">
-            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">For buyers</p>
+            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">For finance teams</p>
             <h3 className="text-xl font-semibold mt-2">Receive, check, approve, pay</h3>
             <p className="text-slate-600 mt-2 text-sm">
               Your finance team uploads invoices, resolves exceptions and approves clean ones in a single workspace.
             </p>
             <button onClick={goApp} className="mt-4 bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-medium">
-              Open buyer workspace
-            </button>
-          </div>
-          <div className="border border-slate-200 rounded-xl p-6">
-            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">For suppliers</p>
-            <h3 className="text-xl font-semibold mt-2">Check before you send</h3>
-            <p className="text-slate-600 mt-2 text-sm">
-              Run the pre-check on your invoice so it isn't rejected for a wrong GSTIN, a bad total or a missing PO.
-            </p>
-            <button onClick={goSupplier} className="mt-4 border border-slate-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50">
-              Run supplier pre-check
+              Open your workspace
             </button>
           </div>
         </div>
