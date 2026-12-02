@@ -1,6 +1,7 @@
 import { useState } from "react";
 import InvoiceTable from "../components/InvoiceTable";
 import { I } from "../components/icons";
+import { dueInfo } from "../utils/dueDates";
 
 export default function InvoicesPage({
   invoices,
@@ -12,6 +13,8 @@ export default function InvoicesPage({
 
   const tabs = [
     "All",
+    "Overdue",
+    "Due this week",
     "Pending Review",
     "Approved",
     "Exception",
@@ -19,9 +22,20 @@ export default function InvoicesPage({
     "Rejected",
   ];
 
+  // Due-date tabs filter by payment urgency and sort the most urgent first.
+  const dueFilters = {
+    Overdue: (info) => info.bucket === "overdue",
+    "Due this week": (info) => ["today", "week"].includes(info.bucket),
+  };
+  const matchesTab = (invoice) =>
+    filter === "All" ||
+    (dueFilters[filter]
+      ? dueFilters[filter](dueInfo(invoice))
+      : invoice.status === filter);
+
   const rows = invoices.filter(
     (invoice) =>
-      (filter === "All" || invoice.status === filter) &&
+      matchesTab(invoice) &&
       (invoice.vendor
         .toLowerCase()
         .includes(q.toLowerCase()) ||
@@ -33,10 +47,14 @@ export default function InvoicesPage({
           .includes(q.toLowerCase()))
   );
 
+  if (dueFilters[filter]) {
+    rows.sort((a, b) => dueInfo(a).days - dueInfo(b).days);
+  }
+
   return (
     <div className="p-6 space-y-4">
       <div className="flex items-center justify-between flex-wrap gap-3">
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {tabs.map((tab) => (
             <button
               key={tab}

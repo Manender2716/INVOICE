@@ -1,6 +1,8 @@
 import { useState } from "react";
 import StatusBadge from "../components/StatusBadge";
 import ConfBar from "../components/ConfBar";
+import DueBadge from "../components/DueBadge";
+import { dueInfo } from "../utils/dueDates";
 import { inr, shortDate } from "../utils/format";
 
 const checkStyles = {
@@ -39,13 +41,23 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
     }
   };
 
+  const due = dueInfo(inv);
   const details = [
     ["Vendor", inv.vendor],
     ["Supplier GSTIN", inv.gstin || "—"],
     ["Invoice number", inv.invoiceNumber || inv.id],
     ["PO number", inv.po || "—"],
     ["Invoice date", shortDate(inv.invoiceDate)],
-    ["Due date", shortDate(inv.dueDate)],
+    [
+      "Due date",
+      <>
+        {due.dueDate ? shortDate(due.dueDate) : "—"}
+        {due.assumed && due.dueDate && (
+          <span className="block text-xs font-normal text-slate-500">assumed 30-day terms</span>
+        )}
+        <span className="block"><DueBadge invoice={inv} info={due} /></span>
+      </>,
+    ],
     ["Subtotal", inv.subtotal == null ? "—" : inr(inv.subtotal)],
     ["GST", inr(inv.gst)],
   ];
