@@ -9,6 +9,7 @@ import multer from "multer";
 import { createServer as createViteServer } from "vite";
 import { extractInvoice, extractionAvailable, extractionProvider, ExtractionError } from "./extract.mjs";
 import { normalizeInvoiceNumber, normalizeVendor, statusFromChecks, validateGstin, validateInvoice } from "./src/utils/validation.js";
+import { MAX_ENTRIES, parseGstr2bCsv, parseGstr2bJson, validPeriod } from "./src/utils/gstr2b.js";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(process.env.LEDGERAI_DATA_DIR || path.join(rootDir, "data"));
@@ -96,6 +97,39 @@ database.exec(`
     created_at TEXT NOT NULL,
     UNIQUE (user_id, po_key)
   );
+  CREATE TABLE IF NOT EXISTS gstr2b_imports (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    period TEXT NOT NULL,
+    gstin TEXT NOT NULL DEFAULT '',
+    file_name TEXT NOT NULL,
+    source TEXT NOT NULL,
+    entry_count INTEGER NOT NULL,
+    imported_at TEXT NOT NULL,
+    UNIQUE (user_id, period)
+  );
+  CREATE TABLE IF NOT EXISTS gstr2b_entries (
+    id TEXT PRIMARY KEY,
+    import_id TEXT NOT NULL REFERENCES gstr2b_imports(id) ON DELETE CASCADE,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    period TEXT NOT NULL,
+    supplier_gstin TEXT NOT NULL,
+    supplier_name TEXT NOT NULL DEFAULT '',
+    invoice_number TEXT NOT NULL,
+    invoice_date TEXT NOT NULL DEFAULT '',
+    invoice_value REAL NOT NULL DEFAULT 0,
+    taxable REAL NOT NULL DEFAULT 0,
+    igst REAL NOT NULL DEFAULT 0,
+    cgst REAL NOT NULL DEFAULT 0,
+    sgst REAL NOT NULL DEFAULT 0,
+    cess REAL NOT NULL DEFAULT 0,
+    itc_available INTEGER NOT NULL DEFAULT 1,
+    reason TEXT NOT NULL DEFAULT '',
+    reverse_charge INTEGER NOT NULL DEFAULT 0,
+    amended INTEGER NOT NULL DEFAULT 0,
+    supplier_filing_date TEXT NOT NULL DEFAULT ''
+  );
+  CREATE INDEX IF NOT EXISTS gstr2b_entries_user ON gstr2b_entries (user_id, period);
 `);
 
 database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
@@ -661,6 +695,93 @@ app.patch("/api/purchase-orders/:poId", requireUser, (req, res) => {
   res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
 });
 
+// ---------- GSTR-2B reconciliation ----------
+
+const gstr2bUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+  fileFilter: (_req, file, callback) => {
+    if (![".json", ".csv"].includes(path.extname(file.originalname).toLowerCase())) {
+      return callback(new Error("Upload the GSTR-2B JSON file from the GST portal, or a CSV."));
+    }
+    callback(null, true);
+  },
+});
+
+const importToClient = (row) => ({
+  id: row.id, period: row.period, gstin: row.gstin, fileName: row.file_name,
+  source: row.source, entryCount: row.entry_count, importedAt: row.imported_at,
+});
+const entryToClient = (row) => ({
+  id: row.id, importId: row.import_id, period: row.period,
+  supplierGstin: row.supplier_gstin, supplierName: row.supplier_name,
+  invoiceNumber: row.invoice_number, invoiceDate: row.invoice_date, invoiceValue: row.invoice_value,
+  taxable: row.taxable, igst: row.igst, cgst: row.cgst, sgst: row.sgst, cess: row.cess,
+  itcAvailable: Boolean(row.itc_available), reason: row.reason, reverseCharge: Boolean(row.reverse_charge),
+  amended: Boolean(row.amended), supplierFilingDate: row.supplier_filing_date,
+});
+const listGstr2b = (userId) => ({
+  imports: database.prepare("SELECT * FROM gstr2b_imports WHERE user_id = ? ORDER BY period DESC").all(userId).map(importToClient),
+  entries: database.prepare("SELECT * FROM gstr2b_entries WHERE user_id = ? ORDER BY period DESC, supplier_name, invoice_number").all(userId).map(entryToClient),
+});
+
+app.get("/api/gstr2b", requireUser, (req, res) => {
+  res.json(listGstr2b(req.user.id));
+});
+
+// Import one month's GSTR-2B. Re-importing a month replaces it, so a corrected file can be uploaded again.
+app.post("/api/gstr2b", requireUser, (req, res, next) => {
+  gstr2bUpload.single("file")(req, res, (error) => error ? next(error) : next());
+}, (req, res) => {
+  if (!req.file) return res.status(400).json({ error: "Choose a GSTR-2B file to import." });
+  const isJson = path.extname(req.file.originalname).toLowerCase() === ".json";
+  let parsed;
+  try {
+    const content = req.file.buffer.toString("utf8");
+    parsed = isJson ? parseGstr2bJson(JSON.parse(content.replace(/^\uFEFF/, ""))) : parseGstr2bCsv(content);
+  } catch (error) {
+    const message = error instanceof SyntaxError ? "The file isn't valid JSON." : error.message;
+    return res.status(400).json({ error: message });
+  }
+
+  // The JSON carries its return period; a CSV needs the month chosen in the form.
+  const period = parsed.period || text(req.body.period, 7);
+  if (!validPeriod(period)) return res.status(400).json({ error: "Choose the GSTR-2B month (return period) for this file." });
+  if (parsed.entries.length === 0) return res.status(400).json({ error: "No B2B invoices were found in this file." });
+  if (parsed.entries.length > MAX_ENTRIES) return res.status(400).json({ error: `Files with more than ${MAX_ENTRIES} invoices aren't supported.` });
+
+  const companyGstin = getSettings(req.user.id).company_gstin;
+  if (parsed.gstin && companyGstin && parsed.gstin !== companyGstin) {
+    return res.status(400).json({ error: `This GSTR-2B is for GSTIN ${parsed.gstin}, but your company GSTIN in Settings is ${companyGstin}.` });
+  }
+
+  const importId = randomUUID();
+  const insertEntry = database.prepare(`INSERT INTO gstr2b_entries (id, import_id, user_id, period, supplier_gstin, supplier_name,
+    invoice_number, invoice_date, invoice_value, taxable, igst, cgst, sgst, cess, itc_available, reason, reverse_charge, amended,
+    supplier_filing_date) VALUES (@id, @importId, @userId, @period, @supplierGstin, @supplierName, @invoiceNumber, @invoiceDate,
+    @invoiceValue, @taxable, @igst, @cgst, @sgst, @cess, @itcAvailable, @reason, @reverseCharge, @amended, @supplierFilingDate)`);
+  let replaced = false;
+  database.transaction(() => {
+    replaced = database.prepare("DELETE FROM gstr2b_imports WHERE user_id = ? AND period = ?").run(req.user.id, period).changes > 0;
+    database.prepare(`INSERT INTO gstr2b_imports (id, user_id, period, gstin, file_name, source, entry_count, imported_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(importId, req.user.id, period, parsed.gstin, text(req.file.originalname, 160), isJson ? "json" : "csv",
+        parsed.entries.length, new Date().toISOString());
+    for (const entry of parsed.entries) {
+      insertEntry.run({
+        ...entry, id: randomUUID(), importId, userId: req.user.id, period,
+        itcAvailable: entry.itcAvailable ? 1 : 0, reverseCharge: entry.reverseCharge ? 1 : 0, amended: entry.amended ? 1 : 0,
+      });
+    }
+  })();
+  res.status(201).json({ imported: parsed.entries.length, period, replaced, ...listGstr2b(req.user.id) });
+});
+
+app.delete("/api/gstr2b/:importId", requireUser, (req, res) => {
+  const result = database.prepare("DELETE FROM gstr2b_imports WHERE id = ? AND user_id = ?").run(req.params.importId, req.user.id);
+  if (!result.changes) return res.status(404).json({ error: "Import not found." });
+  res.json(listGstr2b(req.user.id));
+});
 
 app.get("/api/uploads/:invoiceId", requireUser, (req, res) => {
   const invoice = database.prepare("SELECT file_path, file_name FROM invoices WHERE id = ? AND user_id = ?")
@@ -674,10 +795,12 @@ app.get("/api/uploads/:invoiceId", requireUser, (req, res) => {
 
 app.use((error, _req, res, _next) => {
   if (error instanceof multer.MulterError) {
-    const message = error.code === "LIMIT_FILE_SIZE" ? "Invoice files must be 10 MB or smaller." : "Only one invoice file can be uploaded at a time.";
+    const message = error.code === "LIMIT_FILE_SIZE" ? "That file is too large (invoices up to 10 MB, GSTR-2B files up to 5 MB)." : "Only one invoice file can be uploaded at a time.";
     return res.status(400).json({ error: message });
   }
-  if (error.message === "Upload a PDF, PNG, or JPG invoice.") return res.status(400).json({ error: error.message });
+  if (error.message === "Upload a PDF, PNG, or JPG invoice." || error.message.startsWith("Upload the GSTR-2B")) {
+    return res.status(400).json({ error: error.message });
+  }
   if (error.type === "entity.parse.failed" || error.type === "entity.too.large") return res.status(400).json({ error: "Invalid request body." });
   console.error(error);
   res.status(500).json({ error: "Something went wrong. Please try again." });

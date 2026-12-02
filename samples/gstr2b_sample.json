@@ -1,0 +1,152 @@
+{
+  "chksum": "sample",
+  "data": {
+    "gstin": "27AAPFU0939F1ZV",
+    "rtnprd": "112026",
+    "version": "1.0",
+    "gendt": "14-12-2026",
+    "docdata": {
+      "b2b": [
+        {
+          "ctin": "27AACCN1234B1Z3",
+          "trdnm": "Northwind Metals Pvt Ltd",
+          "supfildt": "11-12-2026",
+          "supprd": "112026",
+          "inv": [
+            {
+              "inum": "NM/2026/0142",
+              "dt": "03-11-2026",
+              "val": 118000,
+              "typ": "R",
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "Y",
+              "rsn": "",
+              "diffprcnt": 1,
+              "srctyp": "",
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 18,
+                  "txval": 100000,
+                  "igst": 0,
+                  "cgst": 9000,
+                  "sgst": 9000,
+                  "cess": 0
+                }
+              ]
+            },
+            {
+              "inum": "NM/2026/0151",
+              "dt": "12-11-2026",
+              "val": 59000,
+              "typ": "R",
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "Y",
+              "rsn": "",
+              "diffprcnt": 1,
+              "srctyp": "",
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 18,
+                  "txval": 50000,
+                  "igst": 0,
+                  "cgst": 4500,
+                  "sgst": 4500,
+                  "cess": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ctin": "29AADCS5678K1ZM",
+          "trdnm": "Sahyadri Packaging LLP",
+          "supfildt": "10-12-2026",
+          "supprd": "112026",
+          "inv": [
+            {
+              "inum": "SP-0087",
+              "dt": "08-11-2026",
+              "val": 22400,
+              "typ": "R",
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "Y",
+              "rsn": "",
+              "diffprcnt": 1,
+              "srctyp": "",
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 12,
+                  "txval": 20000,
+                  "igst": 2400,
+                  "cgst": 0,
+                  "sgst": 0,
+                  "cess": 0
+                }
+              ]
+            },
+            {
+              "inum": "SP-0091",
+              "dt": "21-11-2026",
+              "val": 9440,
+              "typ": "R",
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "N",
+              "rsn": "POS and supplier state are same but recipient state is different",
+              "diffprcnt": 1,
+              "srctyp": "",
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 18,
+                  "txval": 8000,
+                  "igst": 1440,
+                  "cgst": 0,
+                  "sgst": 0,
+                  "cess": 0
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "ctin": "24AAGFR9012M1Z0",
+          "trdnm": "Rann Logistics",
+          "supfildt": "11-12-2026",
+          "supprd": "112026",
+          "inv": [
+            {
+              "inum": "RL-5531",
+              "dt": "15-11-2026",
+              "val": 12600,
+              "typ": "R",
+              "pos": "27",
+              "rev": "N",
+              "itcavl": "Y",
+              "rsn": "",
+              "diffprcnt": 1,
+              "srctyp": "",
+              "items": [
+                {
+                  "num": 1,
+                  "rt": 5,
+                  "txval": 12000,
+                  "igst": 600,
+                  "cgst": 0,
+                  "sgst": 0,
+                  "cess": 0
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

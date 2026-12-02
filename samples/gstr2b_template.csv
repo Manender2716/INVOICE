@@ -1,0 +1,3 @@
+Supplier GSTIN,Supplier name,Invoice number,Invoice date,Invoice value,Taxable value,IGST,CGST,SGST,Cess,ITC available
+27AACCN1234B1Z3,Northwind Metals Pvt Ltd,NM/2026/0142,03-11-2026,118000,100000,0,9000,9000,0,Y
+24AAGFR9012M1Z0,Rann Logistics,RL-5531,15-11-2026,12600,12000,600,0,0,0,Y

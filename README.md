@@ -25,6 +25,14 @@ LedgerAI is a web-based invoice management application designed to simplify invo
   - a monthly GST summary table
   - CSV exports of the invoice register, GST summary and vendor summary that open correctly in Excel. Cells that could run as formulas are neutralised.
 - **Vendor Management:** Vendors are built automatically from uploaded invoices, with totals per vendor. A vendor that has used more than one GSTIN is flagged.
+- **GSTR-2B Reconciliation:** Import the GSTR-2B JSON downloaded from the GST portal (Returns → GSTR-2B → Download JSON), or a CSV, including the portal's Excel B2B sheet saved as CSV. Each GSTR-2B invoice is matched to your invoices by supplier GSTIN and invoice number, ignoring separators and leading zeros, with fallbacks for a missing GSTIN or a changed invoice number. Every invoice is then shown as:
+  - **Matched:** credit can be claimed.
+  - **Mismatch:** taxable value, GST, invoice value or date differ by more than ₹1, or the match needed a fallback.
+  - **ITC not available:** GSTR-2B blocks the credit, and the portal's reason is shown.
+  - **Not in GSTR-2B:** the supplier hasn't reported the invoice, so the credit is at risk. Only invoices dated within the imported months are flagged, because late filings appear in later months.
+  - **Not in your books:** the supplier reported an invoice you haven't recorded.
+
+  Totals show the GST in each group, and the list exports as CSV for supplier follow-up. Re-importing a month replaces it. Samples: `samples/gstr2b_sample.json` and `samples/gstr2b_template.csv`.
 - **Settings:** Saved per account and enforced on the server.
   - **Company:** your company name and GSTIN. An invoice carrying your own GSTIN as the supplier's is flagged, and each invoice shows whether it is an intra-state (CGST + SGST) or inter-state (IGST) supply.
   - **Invoice rules:** default payment terms (0–365 days), a high-value limit that adds a warning above a set amount, and an option to block approval of any invoice with a failed check. Changing a rule re-checks every open invoice.
@@ -163,6 +171,9 @@ npm start
 | POST | `/api/purchase-orders` | Add one PO, or `{ "purchaseOrders": [...] }` to import many |
 | PATCH | `/api/purchase-orders/:poId` | Close or reopen a PO |
 | GET | `/api/uploads/:invoiceId` | Retrieve an uploaded invoice file |
+| GET | `/api/gstr2b` | Imported GSTR-2B months and their invoices |
+| POST | `/api/gstr2b` | Import a GSTR-2B JSON or CSV (`file`, plus `period` as YYYY-MM for CSV); replaces that month |
+| DELETE | `/api/gstr2b/:importId` | Remove an imported month |
 
 Invoice endpoints require authentication.
 
@@ -195,7 +206,7 @@ For production use, additional security testing, HTTPS, access controls, backups
 - [x] Add duplicate invoice detection.
 - [x] GSTIN checksum and GST arithmetic validation.
 - [x] Implement invoice-to-purchase-order matching.
-- [ ] Develop automated reconciliation.
+- [x] GSTR-2B reconciliation.
 - [ ] Add testing and production deployment support.
 
 ## 🤝 Contributing

@@ -11,11 +11,20 @@ import ReviewPage from "./pages/ReviewPage";
 import VendorsPage from "./pages/VendorsPage";
 import SettingsPage from "./pages/SettingsPage";
 import PurchaseOrdersPage from "./pages/PurchaseOrdersPage";
+import GstReconciliationPage from "./pages/GstReconciliationPage";
 import ReportsPage from "./pages/ReportsPage";
 
 import Sidebar from "./components/Sidebar";
 import Topbar from "./components/Topbar";
 import UploadModal from "./modals/UploadModal";
+
+const DEFAULT_SETTINGS = {
+  companyName: "", companyGstin: "", paymentTermsDays: 30, requireCleanApproval: false, highValueThreshold: 0,
+};
+
+// Settings are optional for the app to work: fall back to defaults if they can't be loaded.
+const loadSettings = () =>
+  requestJson("/api/settings").then((data) => data.settings).catch(() => null);
 
 function App() {
   const [screen, setScreen] = useState("landing");
@@ -29,9 +38,7 @@ function App() {
 
   const [authChecking, setAuthChecking] = useState(true);
   const [aiStatus, setAiStatus] = useState({ aiExtraction: false, aiProvider: null });
-  const [settings, setSettings] = useState({
-    companyName: "", companyGstin: "", paymentTermsDays: 30, requireCleanApproval: false, highValueThreshold: 0,
-  });
+  const [settings, setSettings] = useState(DEFAULT_SETTINGS);
 
   // Public pages set their own titles; reset it inside the app and on the login screen.
   useEffect(() => {
@@ -54,13 +61,13 @@ function App() {
 
         const [result, saved] = await Promise.all([
           requestJson("/api/invoices"),
-          requestJson("/api/settings"),
+          loadSettings(),
         ]);
 
         if (active) {
           setCurrentUser(user);
           setInvoices(result.invoices);
-          setSettings(saved.settings);
+          if (saved) setSettings(saved);
           setScreen("app");
         }
       })
@@ -95,16 +102,17 @@ function App() {
       }
     );
 
-    const [result, saved] = await Promise.all([
-      requestJson("/api/invoices"),
-      requestJson("/api/settings"),
-    ]);
-
     setCurrentUser(user);
-    setInvoices(result.invoices);
-    setSettings(saved.settings);
     setView(pendingView);
     setScreen("app");
+
+    // Already signed in; a failure loading data must not send the user back to the login form.
+    const [result, saved] = await Promise.all([
+      requestJson("/api/invoices").catch(() => ({ invoices: [] })),
+      loadSettings(),
+    ]);
+    setInvoices(result.invoices);
+    if (saved) setSettings(saved);
   };
 
   const handleSignOut = async () => {
@@ -115,6 +123,7 @@ function App() {
     } finally {
       setCurrentUser(null);
       setInvoices([]);
+      setSettings(DEFAULT_SETTINGS);
       setReviewInvoice(null);
       setScreen("landing");
     }
@@ -231,6 +240,7 @@ function App() {
     vendors: "Vendors",
     "purchase orders": "Purchase Orders",
     reports: "Reports",
+    "gst reconciliation": "GST Reconciliation",
     settings: "Settings",
   };
 
@@ -305,6 +315,10 @@ function App() {
 
           {view === "reports" && (
             <ReportsPage invoices={invoices} />
+          )}
+
+          {view === "gst reconciliation" && (
+            <GstReconciliationPage invoices={invoices} openReview={openReview} />
           )}
         </div>
       </div>

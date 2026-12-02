@@ -14,6 +14,7 @@ export default function Sidebar({
     ["Vendors", "building"],
     ["Purchase Orders", "po"],
     ["Reports", "reports"],
+    ["GST Reconciliation", "gst"],
     ["Settings", "settings"],
   ];
 
