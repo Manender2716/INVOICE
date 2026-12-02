@@ -31,40 +31,38 @@ export default function HowItWorksPage({ goApp }) {
   const [open, setOpen] = useState(0);
   return (
     <>
-      <PageHero eyebrow="How it works" title="From PDF to paid, step by step">
+      <PageHero title="From PDF to paid, step by step">
         What happens to an invoice in LedgerAI, and exactly what gets checked.
       </PageHero>
 
       <Section>
-        <ol className="max-w-3xl mx-auto relative border-l-2 border-slate-200 ml-4 md:ml-auto space-y-8">
+        <ol className="border-t-2 border-ink">
           {buyerSteps.map(([title, text], index) => (
-            <li key={title} className="pl-8 relative">
-              <span className="absolute -left-[17px] top-0 w-8 h-8 rounded-full bg-slate-900 text-white text-sm font-semibold flex items-center justify-center">
-                {index + 1}
-              </span>
-              <h3 className="font-semibold text-lg">{title}</h3>
-              <p className="text-slate-600 mt-1">{text}</p>
+            <li key={title} className="grid grid-cols-[3rem_1fr] md:grid-cols-[4rem_16rem_1fr] gap-x-6 gap-y-1 py-5 border-b border-ruling">
+              <span className="figures text-3xl font-extrabold text-stamp leading-none md:row-span-1 row-span-2">{index + 1}</span>
+              <h3 className="font-semibold text-lg leading-snug">{title}</h3>
+              <p className="text-ink-soft leading-relaxed max-w-2xl">{text}</p>
             </li>
           ))}
         </ol>
       </Section>
 
-      <Section title="Exactly what gets checked" subtitle="The same rules run on upload, and again whenever POs change or an invoice is rejected." className="border-t border-slate-200">
-        <div className="overflow-x-auto border border-slate-200 rounded-xl">
-          <table className="w-full text-sm">
+      <Section title="Exactly what gets checked" subtitle="The same rules run on upload, and again whenever POs change or an invoice is rejected." className="border-t border-ruling">
+        <div className="overflow-x-auto sheet">
+          <table className="w-full text-[15px]">
             <thead>
-              <tr className="text-left text-slate-500 bg-slate-50 border-b border-slate-200">
-                <th className="px-5 py-3 font-medium">Check</th>
-                <th className="px-5 py-3 font-medium">Passes when</th>
-                <th className="px-5 py-3 font-medium">If it doesn't</th>
+              <tr className="text-left border-b-2 border-ink">
+                <th className="px-5 py-3 font-semibold">Check</th>
+                <th className="px-5 py-3 font-semibold">Passes when</th>
+                <th className="px-5 py-3 font-semibold">If it doesn't</th>
               </tr>
             </thead>
             <tbody>
               {checks.map(([name, rule, result]) => (
-                <tr key={name} className="border-b border-slate-100 last:border-0 align-top">
+                <tr key={name} className="border-b border-ruling last:border-0 align-top">
                   <td className="px-5 py-3 font-medium whitespace-nowrap">{name}</td>
-                  <td className="px-5 py-3 text-slate-700">{rule}</td>
-                  <td className="px-5 py-3 text-slate-600">{result}</td>
+                  <td className="px-5 py-3 text-ink">{rule}</td>
+                  <td className="px-5 py-3 text-ink-soft">{result}</td>
                 </tr>
               ))}
             </tbody>
@@ -72,34 +70,19 @@ export default function HowItWorksPage({ goApp }) {
         </div>
       </Section>
 
-      <Section className="border-t border-slate-200">
-        <div className="max-w-xl">
-          <div className="border border-slate-200 rounded-xl p-6">
-            <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">For finance teams</p>
-            <h3 className="text-xl font-semibold mt-2">Receive, check, approve, pay</h3>
-            <p className="text-slate-600 mt-2 text-sm">
-              Your finance team uploads invoices, resolves exceptions and approves clean ones in a single workspace.
-            </p>
-            <button onClick={goApp} className="mt-4 bg-slate-900 text-white px-4 py-2 rounded-lg text-sm font-medium">
-              Open your workspace
-            </button>
-          </div>
-        </div>
-      </Section>
-
-      <Section title="Questions" className="border-t border-slate-200">
-        <div className="max-w-3xl mx-auto divide-y divide-slate-200 border-y border-slate-200">
+      <Section title="Questions" className="border-t border-ruling">
+        <div className="divide-y divide-ruling border-y border-ink/60">
           {faqs.map(([question, answer], index) => (
             <div key={question}>
               <button
                 onClick={() => setOpen(open === index ? -1 : index)}
                 aria-expanded={open === index}
-                className="w-full flex justify-between items-center gap-4 py-4 text-left font-medium"
+                className="w-full flex justify-between items-center gap-4 py-4 text-left font-semibold text-[17px] hover:text-stamp"
               >
                 {question}
-                <span className="text-slate-400 text-xl leading-none">{open === index ? "−" : "+"}</span>
+                <span aria-hidden="true" className="text-stamp text-2xl leading-none w-5 text-center">{open === index ? "−" : "+"}</span>
               </button>
-              {open === index && <p className="pb-4 text-slate-600 text-sm">{answer}</p>}
+              {open === index && <p className="pb-5 text-ink-soft leading-relaxed max-w-2xl">{answer}</p>}
             </div>
           ))}
         </div>

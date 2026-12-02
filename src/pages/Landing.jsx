@@ -1,141 +1,218 @@
-import ConfBar from "../components/ConfBar";
-import StatusBadge from "../components/StatusBadge";
-import { inr } from "../utils/format";
-import { CheckRow, CtaBand, Section } from "./public/PublicLayout";
+import { useState } from "react";
+import { buttonPrimary, buttonSecondary, CtaBand, Section, Tick } from "./public/PublicLayout";
 
 // Problems LedgerAI catches — each maps to a real check in src/utils/validation.js.
 const catches = [
-  ["Fake or mistyped GSTINs", "Every GSTIN is verified by format, state code and check digit — so input tax credit isn't lost to a typo."],
+  ["Fake or mistyped GSTINs", "Every GSTIN is verified by format, state code and check digit, so input tax credit isn't lost to a typo."],
   ["Duplicate invoices", "Caught even when the invoice number or vendor name is written differently, or the same file is uploaded twice."],
   ["Over-billed purchase orders", "Each invoice is matched to an open PO for the same vendor, with enough balance left."],
-  ["Wrong totals and tax", "Subtotal + GST must equal the total, and the GST rate must match a standard slab."],
+  ["Wrong totals and tax", "Subtotal plus GST must equal the total, and the GST rate must match a standard slab."],
   ["Missed payment dates", "See what's overdue and due this week, and which invoices still need approval first."],
   ["Unauthorised spend", "Invoices without a PO, or against a closed PO, are flagged before anyone approves them."],
 ];
 
+// Two sample invoices for the hero (fictional suppliers). `audit` says how each check comes out.
+const samples = {
+  held: {
+    supplier: "Rann Logistics",
+    address: "Plot 14, GIDC Estate, Ahmedabad",
+    gstin: "24AAGFR9012M1Z0",
+    number: "RL-5531",
+    date: "14 Nov 2026",
+    po: "PO-4488",
+    lines: [["Freight, Ahmedabad to Pune (3 trips)", "45,000.00"], ["Loading and unloading", "5,000.00"]],
+    taxable: "50,000.00",
+    taxes: [["IGST 18%", "9,000.00"]],
+    total: "₹59,000.00",
+    audit: { gstin: "pass", number: "pass", total: "pass", po: "fail" },
+    poNote: "Only ₹40,000 left on this PO",
+    stamp: ["Held", "PO over balance"],
+  },
+  passed: {
+    supplier: "Northwind Metals Pvt Ltd",
+    address: "Gala 7, Bhosari MIDC, Pune",
+    gstin: "27AACCN1234B1Z3",
+    number: "NM/2026/0142",
+    date: "1 Dec 2026",
+    po: "PO-4471",
+    lines: [["MS sheet 2 mm, 40 nos", "80,000.00"], ["Cutting to size", "20,000.00"]],
+    taxable: "1,00,000.00",
+    taxes: [["CGST 9%", "9,000.00"], ["SGST 9%", "9,000.00"]],
+    total: "₹1,18,000.00",
+    audit: { gstin: "pass", number: "pass", total: "pass", po: "pass" },
+    poNote: "₹2,48,000 left on this PO",
+    stamp: ["Passed for payment", "Due 31 Dec 2026"],
+  },
+};
+const auditOrder = ["gstin", "number", "total", "po"];
+
+function Row({ children, check, invoice, className = "" }) {
+  return (
+    <div className={`ruled-row relative pl-[3.9rem] sm:pl-[4.25rem] pr-3 sm:pr-5 flex justify-between gap-3 whitespace-nowrap ${className}`}>
+      {check && (
+        <span className="absolute left-3.5 top-1 tick" style={{ "--i": auditOrder.indexOf(check) }}>
+          <Tick status={invoice.audit[check]} />
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+function SampleInvoice({ invoice }) {
+  const held = invoice.audit.po === "fail";
+  return (
+    <figure
+      className="sheet ruled relative text-[12px] sm:text-[13.5px] pt-7 pb-7 overflow-hidden"
+      aria-label={`Sample invoice from ${invoice.supplier}: ${held ? "held because it is over the PO balance" : "every check passed"}`}
+    >
+      <Row className="font-extrabold tracking-[0.14em] text-[12px] text-ink-soft">
+        <span>TAX INVOICE</span><span className="tracking-normal font-medium">Original for recipient</span>
+      </Row>
+      <Row className="font-bold text-[16px]"><span>{invoice.supplier}</span></Row>
+      <Row className="text-ink-soft"><span>{invoice.address}</span></Row>
+      <Row check="gstin" invoice={invoice}><span className="text-ink-soft">GSTIN</span><span>{invoice.gstin}</span></Row>
+      <Row check="number" invoice={invoice}><span className="text-ink-soft">Invoice no. and date</span><span>{invoice.number}, {invoice.date}</span></Row>
+      <Row check="po" invoice={invoice}>
+        <span className="text-ink-soft">Your PO</span>
+        <span className="flex gap-3 items-baseline min-w-0">
+          <span className={`check-note hidden sm:inline text-[12.5px] ${held ? "text-margin font-semibold" : "text-rule"}`} style={{ "--i": 3 }}>
+            {invoice.poNote}
+          </span>
+          {invoice.po}
+        </span>
+      </Row>
+      <Row className={`sm:hidden text-[12px] ${held ? "text-margin font-semibold" : "text-rule"}`}>
+        <span className="check-note" style={{ "--i": 3 }}>{invoice.poNote}</span>
+      </Row>
+      <Row className="hidden sm:flex" />
+      {invoice.lines.map(([item, amount]) => (
+        <Row key={item}><span className="truncate min-w-0">{item}</span><span>{amount}</span></Row>
+      ))}
+      <Row><span className="text-ink-soft">Taxable value</span><span>{invoice.taxable}</span></Row>
+      {invoice.taxes.map(([tax, amount]) => (
+        <Row key={tax}><span className="text-ink-soft">{tax}</span><span>{amount}</span></Row>
+      ))}
+      <Row check="total" invoice={invoice} className="font-bold text-[15px]">
+        <span>Total</span><span className="total-line leading-[1.3]">{invoice.total}</span>
+      </Row>
+      <Row />
+      <Row />
+      <Row className="text-ink-soft"><span /><span className="border-t border-ink/40 leading-[1.6]">Authorised signatory</span></Row>
+      <div className={`stamp landing absolute left-[4.5rem] sm:left-[5.5rem] bottom-8 text-[19px] sm:text-[22px] ${held ? "held" : ""}`} style={{ "--n": auditOrder.length }}>
+        {invoice.stamp[0]}
+        <small>{invoice.stamp[1]}</small>
+      </div>
+    </figure>
+  );
+}
+
 export default function Landing({ go, goApp }) {
+  const [sample, setSample] = useState("held");
+  const [replay, setReplay] = useState(0);
+  const show = (name) => { setSample(name); setReplay((n) => n + 1); };
+
   return (
     <>
-      <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 grid lg:grid-cols-2 gap-12 items-center">
+      <section className="max-w-6xl mx-auto px-6 pt-14 pb-16 grid grid-cols-1 lg:grid-cols-[1fr_1.05fr] gap-12 lg:gap-16 items-center">
         <div>
-          <p className="inline-flex text-xs font-medium text-indigo-700 bg-indigo-50 ring-1 ring-indigo-200 px-3 py-1 rounded-full mb-5">
-            Built for Indian GST invoices
-          </p>
-          <h1 className="text-4xl md:text-5xl font-bold tracking-tight">
-            AI reads your invoices. LedgerAI checks them before you pay.
+          <h1 className="text-[2.75rem] sm:text-6xl leading-[0.98] font-extrabold tracking-[-0.035em]">
+            Check every invoice before it's passed for payment.
           </h1>
-          <p className="text-slate-600 mt-5 text-lg">
-            Upload a PDF or photo. LedgerAI fills in the details, verifies the GSTIN, catches duplicates,
-            matches the purchase order and tracks the due date — so your team only approves invoices that
-            are right.
+          <p className="text-ink-soft mt-6 text-lg leading-relaxed max-w-[34rem]">
+            Upload a PDF or a photo. LedgerAI reads it, verifies the GSTIN, catches duplicates, matches the
+            purchase order and tracks the due date. Your team approves only the invoices that are right.
           </p>
           <div className="flex flex-wrap gap-3 mt-8">
-            <button onClick={goApp} className="bg-slate-900 text-white px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-800">
-              Get started free
-            </button>
-            <button onClick={() => go("how-it-works")} className="border border-slate-300 px-5 py-2.5 rounded-lg text-sm font-medium hover:bg-slate-50">
-              See how it works
-            </button>
+            <button onClick={goApp} className={buttonPrimary}>Create free account</button>
+            <button onClick={() => go("how-it-works")} className={buttonSecondary}>See how it works</button>
           </div>
+          <p className="text-sm text-ink-soft mt-6 max-w-[34rem]">
+            Built for Indian GST. Works with Google Gemini or Anthropic Claude, or enter invoice details by hand.
+          </p>
         </div>
 
-        {/* Illustrative review card */}
-        <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 shadow-sm">
-          <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-4">
-            <div className="flex items-start justify-between">
-              <div>
-                <p className="text-xs text-slate-500">Kaveri Logistics · KL/2026/118</p>
-                <p className="text-2xl font-semibold">{inr(59000)}</p>
-              </div>
-              <div className="text-right space-y-1">
-                <StatusBadge s="Exception" />
-                <div className="flex items-center justify-end gap-1 text-xs text-slate-500">
-                  AI read <ConfBar v={96} />
-                </div>
-              </div>
+        <div className="min-w-0">
+          <SampleInvoice key={`${sample}-${replay}`} invoice={samples[sample]} />
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+            <div role="group" aria-label="Choose a sample invoice" className="inline-flex border border-ink/20 rounded-md p-0.5 bg-white">
+              {[["held", "Over the PO"], ["passed", "Clean invoice"]].map(([name, label]) => (
+                <button
+                  key={name}
+                  onClick={() => show(name)}
+                  aria-pressed={sample === name}
+                  className={`px-3 py-1.5 rounded-[4px] ${sample === name ? "bg-ink text-white font-medium" : "text-ink-soft hover:text-ink"}`}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div className="space-y-1.5 border-t border-slate-100 pt-3">
-              <CheckRow status="pass" label="Supplier GSTIN is valid" />
-              <CheckRow status="pass" label="Subtotal + GST equals total" />
-              <CheckRow status="pass" label="Not a duplicate of an earlier invoice" />
-              <CheckRow
-                status="fail"
-                label="Matches an open purchase order"
-                detail="Invoice ₹59,000 exceeds the remaining PO balance of ₹40,000."
-              />
-              <CheckRow status="warn" label="Dates are consistent" detail="Due in 2 days — approve before paying." />
-            </div>
+            <span className="text-ink-soft">Sample invoices from fictional suppliers</span>
           </div>
-          <p className="text-[11px] text-slate-400 text-center mt-2">Illustration with sample data</p>
         </div>
       </section>
 
       <Section
-        title="What LedgerAI catches"
+        title="What gets caught"
         subtitle="Every invoice runs through the same checks the moment it's uploaded. Problems are explained in plain language, with the exact amounts."
-        className="border-t border-slate-200"
+        className="border-t border-ruling"
       >
-        <div className="grid md:grid-cols-3 gap-5">
+        <dl className="border-t-2 border-ink">
           {catches.map(([title, text]) => (
-            <div key={title} className="border border-slate-200 rounded-xl p-5">
-              <h3 className="font-semibold mb-1.5">{title}</h3>
-              <p className="text-sm text-slate-600">{text}</p>
+            <div key={title} className="grid md:grid-cols-[18rem_1fr] gap-1 md:gap-8 py-4 border-b border-ruling">
+              <dt className="font-semibold">{title}</dt>
+              <dd className="text-ink-soft leading-relaxed max-w-2xl">{text}</dd>
             </div>
           ))}
-        </div>
+        </dl>
       </Section>
 
-      <Section title="From upload to payment in four steps" className="border-t border-slate-200">
-        <div className="grid md:grid-cols-4 gap-6 text-sm">
+      <Section title="From upload to payment" className="border-t border-ruling">
+        <ol className="grid md:grid-cols-4 gap-8 md:gap-6">
           {[
             ["Upload", "Drop in a PDF or photo of the invoice."],
-            ["AI fills it in", "Vendor, GSTIN, amounts, dates and PO are extracted. You confirm."],
+            ["AI fills it in", "Vendor, GSTIN, amounts, dates and PO are read for you. You confirm them."],
             ["Checks run", "GSTIN, totals, duplicates, PO balance and dates are verified."],
-            ["Approve & pay", "Approve clean invoices and pay them before they're overdue."],
+            ["Approve and pay", "Approve clean invoices and pay them before they're overdue."],
           ].map(([title, text], index) => (
-            <div key={title} className="text-center">
-              <div className="w-9 h-9 mx-auto rounded-full bg-slate-900 text-white flex items-center justify-center font-semibold mb-3">
-                {index + 1}
-              </div>
-              <p className="font-medium">{title}</p>
-              <p className="text-slate-600 mt-1">{text}</p>
-            </div>
+            <li key={title} className="border-t-2 border-ink pt-4">
+              <span className="figures text-4xl font-extrabold text-stamp leading-none">{index + 1}</span>
+              <p className="font-semibold mt-3">{title}</p>
+              <p className="text-ink-soft mt-1 leading-relaxed">{text}</p>
+            </li>
           ))}
-        </div>
-        <p className="text-center mt-8">
-          <button onClick={() => go("how-it-works")} className="text-sm text-indigo-600 hover:text-indigo-800 font-medium">
-            See the full walkthrough →
+        </ol>
+        <p className="mt-10">
+          <button onClick={() => go("how-it-works")} className="font-semibold text-stamp underline underline-offset-4 decoration-2 decoration-stamp/30 hover:decoration-stamp">
+            Read the full walkthrough
           </button>
         </p>
       </Section>
 
-      <Section className="border-t border-slate-200">
-        <div className="grid md:grid-cols-2 gap-10 items-center">
+      <Section className="border-t border-ruling">
+        <div className="grid md:grid-cols-2 gap-10">
           <div>
-            <h2 className="text-2xl font-semibold">Secure by default</h2>
-            <p className="text-slate-600 mt-3">
-              Your invoices and purchase orders are visible only to your account. AI extraction works with
-              Google Gemini (free tier) or Anthropic Claude, and you can always enter details by hand instead.
+            <h2 className="text-2xl md:text-[2rem] leading-tight font-bold tracking-[-0.015em]">Your invoices stay yours</h2>
+            <p className="text-ink-soft mt-3 leading-relaxed max-w-md">
+              Invoices and purchase orders are visible only to your account. AI extraction is optional: use
+              Google Gemini or Anthropic Claude, or type the details in yourself.
             </p>
           </div>
-          <ul className="text-sm text-slate-700 space-y-2">
+          <ul className="space-y-3">
             {[
               "Passwords hashed with scrypt; sessions in HTTP-only cookies",
               "Sign-in attempts and AI usage are rate-limited",
               "Uploaded files are checked to be real PDFs or images",
               "Requests from other websites are blocked",
-              "Each account's invoices and POs are isolated from every other account",
+              "Each account's invoices and POs are kept apart from every other account",
             ].map((item) => (
-              <li key={item} className="flex gap-2">
-                <span className="text-emerald-600">✓</span>
-                {item}
-              </li>
+              <li key={item} className="flex gap-2"><Tick status="pass" />{item}</li>
             ))}
           </ul>
         </div>
       </Section>
 
-      <CtaBand title="Check your next invoice before you pay it." goApp={goApp} label="Get started free" />
+      <CtaBand title="Check your next invoice before you pay it." goApp={goApp} label="Create free account" />
     </>
   );
 }
