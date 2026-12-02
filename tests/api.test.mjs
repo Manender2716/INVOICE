@@ -11,7 +11,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const dataDir = mkdtempSync(path.join(tmpdir(), "ledgerai-test-"));
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = `http://127.0.0.1:${port}`;
-const env = { ...process.env, NODE_ENV: "production", PORT: String(port), LEDGERAI_DATA_DIR: dataDir, ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", HOST: "127.0.0.1" };
+const env = { ...process.env, NODE_ENV: "production", PORT: String(port), LEDGERAI_DATA_DIR: dataDir, ANTHROPIC_API_KEY: "", GEMINI_API_KEY: "", HOST: "127.0.0.1", LEDGERAI_REGISTER_LIMIT: "200" };
 let server;
 
 before(async () => {
@@ -49,7 +49,7 @@ function client() {
     const text = await response.text();
     let body = null;
     try { body = text ? JSON.parse(text) : null; } catch { body = text; }
-    return { status: response.status, body };
+    return { status: response.status, body, setCookie: setCookie || "" };
   };
 }
 let pdfCounter = 0;
@@ -227,5 +227,117 @@ describe("GSTR-2B import", () => {
     const again = await api("/api/gstr2b", { method: "POST", form: { file: file() } });
     assert.equal(again.body.replaced, true);
     assert.equal(again.body.entries.length, 5);
+  });
+});
+
+describe("sign-in sessions", () => {
+  const login = (api, email, remember, headers = {}) =>
+    api("/api/auth/login", { method: "POST", json: { email, password: "password1234", remember }, headers });
+  const chrome = { "user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36" };
+  const firefox = { "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0" };
+
+  it("keeps you signed in for 7 days, or only until the browser closes", async () => {
+    const api = client();
+    await signUp(api, "remember@example.com");
+    const kept = await login(client(), "remember@example.com", true);
+    assert.match(kept.setCookie, /Max-Age=604800/);
+    const session = await login(client(), "remember@example.com", false);
+    assert.equal(/Max-Age/.test(session.setCookie), false, "browser-session cookie");
+    assert.match(session.setCookie, /HttpOnly/);
+  });
+
+  it("lists devices, signs one out remotely, and never lets you remove someone else's", async () => {
+    const laptop = client();
+    const phone = client();
+    await signUp(laptop, "devices@example.com");
+    await login(laptop, "devices@example.com", true, chrome); // signing in again replaces this browser's session
+    await login(phone, "devices@example.com", false, firefox);
+    const { body } = await laptop("/api/auth/sessions");
+    assert.equal(body.sessions.length, 2, "re-login didn't leave an orphan session");
+    const current = body.sessions.find((session) => session.current);
+    const other = body.sessions.find((session) => !session.current);
+    assert.equal(current.device, "Chrome on macOS");
+    assert.equal(other.device, "Firefox on Windows");
+    assert.equal(other.persistent, false);
+    assert.match(other.id, /^[0-9a-f]{16}$/);
+
+    assert.equal((await laptop(`/api/auth/sessions/${current.id}`, { method: "DELETE" })).status, 400);
+    assert.equal((await laptop("/api/auth/sessions/not-an-id", { method: "DELETE" })).status, 404);
+    const stranger = client();
+    await signUp(stranger, "stranger@example.com");
+    assert.equal((await stranger(`/api/auth/sessions/${other.id}`, { method: "DELETE" })).status, 404);
+
+    assert.equal((await laptop(`/api/auth/sessions/${other.id}`, { method: "DELETE" })).status, 204);
+    const kicked = await phone("/api/invoices");
+    assert.equal(kicked.status, 401);
+    assert.equal(kicked.body.code, "SESSION_EXPIRED");
+    assert.equal((await laptop("/api/invoices")).status, 200);
+  });
+
+  it("signs out of every device at once", async () => {
+    const a = client();
+    const b = client();
+    await signUp(a, "everywhere@example.com");
+    await login(b, "everywhere@example.com", true);
+    const result = await a("/api/auth/logout-all", { method: "POST" });
+    assert.equal(result.status, 204);
+    assert.match(result.setCookie, /Max-Age=0/);
+    assert.equal((await a("/api/invoices")).status, 401);
+    assert.equal((await b("/api/invoices")).status, 401);
+  });
+
+  it("signs out cleanly, even when already signed out", async () => {
+    const api = client();
+    await signUp(api, "bye@example.com");
+    const out = await api("/api/auth/logout", { method: "POST" });
+    assert.equal(out.status, 204);
+    assert.match(out.setCookie, /Max-Age=0/);
+    assert.equal((await api("/api/auth/me")).body.user, null);
+    assert.equal((await client()("/api/auth/logout", { method: "POST" })).status, 204);
+    const fresh = await client()("/api/invoices");
+    assert.equal(fresh.body.code, "NOT_SIGNED_IN");
+  });
+
+  it("renews remembered sessions in use, and expires idle ones", async () => {
+    const api = client();
+    await signUp(api, "sliding@example.com");
+    const { default: Database } = await import("better-sqlite3");
+    const db = new Database(path.join(dataDir, "ledgerai.sqlite"));
+    const userId = db.prepare("SELECT id FROM users WHERE email = ?").get("sliding@example.com").id;
+    const day = 24 * 60 * 60 * 1000;
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(Date.now() + day, userId);
+    const renewed = await api("/api/invoices");
+    assert.match(renewed.setCookie, /Max-Age=604800/);
+    const expiresAt = db.prepare("SELECT expires_at FROM sessions WHERE user_id = ?").get(userId).expires_at;
+    assert.ok(expiresAt > Date.now() + 6.9 * day, "pushed back to 7 days");
+    assert.equal((await api("/api/invoices")).setCookie, "", "not renewed on every request");
+
+    db.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(Date.now() - 1000, userId);
+    const expired = await api("/api/invoices");
+    assert.equal(expired.status, 401);
+    assert.equal(expired.body.code, "SESSION_EXPIRED");
+    db.close();
+  });
+
+  it("records sign-ins, sign-outs and failed attempts in the activity log", async () => {
+    const api = client();
+    await signUp(api, "audit-login@example.com");
+    await client()("/api/auth/login", { method: "POST", json: { email: "audit-login@example.com", password: "wrong-password-1" }, headers: firefox });
+    const other = client();
+    await login(other, "audit-login@example.com", true, chrome);
+    await other("/api/auth/logout", { method: "POST", headers: chrome });
+    const messages = (await api("/api/activity")).body.events.map((event) => event.message);
+    assert.ok(messages.includes("Failed sign-in attempt on Firefox on Windows"), messages.join(" | "));
+    assert.ok(messages.includes("Signed in on Chrome on macOS"));
+    assert.ok(messages.includes("Signed out on Chrome on macOS"));
+    assert.ok(messages.some((message) => message.startsWith("Created the account")));
+  });
+
+  it("tells you when you last signed in", async () => {
+    const api = client();
+    await signUp(api, "previous@example.com");
+    const first = (await api("/api/auth/me")).body.user.lastLoginAt;
+    const again = await login(client(), "previous@example.com", true);
+    assert.equal(again.body.user.previousLoginAt, first);
   });
 });

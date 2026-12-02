@@ -158,8 +158,58 @@ function Alerts({ invoices, onShowInvoices }) {
   );
 }
 
-export default function Topbar({ title, onSignOut, currentUser, invoices = [], onOpenInvoice, onShowInvoices }) {
+const when = (iso) =>
+  iso ? new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+
+function AccountMenu({ currentUser, onSignOut, onSignOutAll, onOpenAccount }) {
+  const [open, setOpen] = useState(false);
+  const close = () => setOpen(false);
+  const ref = useDismiss(open, close);
   const initials = (currentUser?.email || "?").replace(/[^a-z0-9]/gi, "").slice(0, 2).toUpperCase();
+  const item = "w-full text-left px-4 py-2 text-sm hover:bg-slate-50";
+  return (
+    <div ref={ref} className="relative">
+      <button
+        onClick={() => setOpen((value) => !value)}
+        aria-label="Account menu"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        className="w-8 h-8 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center font-semibold hover:ring-2 hover:ring-slate-300"
+      >
+        {initials}
+      </button>
+      {open && (
+        <div role="menu" className="absolute right-0 mt-2 w-72 bg-white border border-slate-200 rounded-xl shadow-lg z-30 py-1">
+          <div className="px-4 py-3 border-b border-slate-100">
+            <p className="text-sm font-medium truncate">{currentUser?.email}</p>
+            {currentUser?.previousLoginAt && (
+              <p className="text-xs text-slate-500 mt-0.5">Previous sign-in: {when(currentUser.previousLoginAt)}</p>
+            )}
+          </div>
+          <button role="menuitem" onClick={() => { close(); onOpenAccount(); }} className={item}>
+            Account &amp; security
+          </button>
+          <div className="border-t border-slate-100 my-1" />
+          <button role="menuitem" onClick={() => { close(); onSignOut(); }} className={`${item} font-medium`}>
+            Sign out
+          </button>
+          <button
+            role="menuitem"
+            onClick={() => {
+              close();
+              if (window.confirm("Sign out on every device, including this one?")) onSignOutAll();
+            }}
+            className={`${item} text-rose-700`}
+          >
+            Sign out of all devices
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Topbar({ title, onSignOut, onSignOutAll, onOpenAccount, currentUser, invoices = [], onOpenInvoice, onShowInvoices }) {
   return (
     <div className="h-16 border-b border-slate-200 bg-white flex items-center justify-between px-6">
       <div className="min-w-0">
@@ -174,14 +224,7 @@ export default function Topbar({ title, onSignOut, currentUser, invoices = [], o
       <div className="flex items-center gap-4">
         <Search invoices={invoices} onOpenInvoice={onOpenInvoice} onShowInvoices={onShowInvoices} />
         <Alerts invoices={invoices} onShowInvoices={onShowInvoices} />
-        <button
-          onClick={onSignOut}
-          title="Sign out"
-          aria-label="Sign out"
-          className="w-8 h-8 rounded-full bg-slate-900 text-white text-xs flex items-center justify-center font-semibold"
-        >
-          {initials}
-        </button>
+        <AccountMenu currentUser={currentUser} onSignOut={onSignOut} onSignOutAll={onSignOutAll} onOpenAccount={onOpenAccount} />
       </div>
     </div>
   );

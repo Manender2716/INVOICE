@@ -18,7 +18,12 @@ const databasePath = path.join(dataDir, "ledgerai.sqlite");
 const isProduction = process.env.NODE_ENV === "production";
 const port = Number(process.env.PORT || 5173);
 const sessionCookieName = "ledgerai_session";
+// "Keep me signed in": a 7-day session that renews while in use. Otherwise the cookie ends with the browser
+// session and the server forgets it after 12 hours at most.
 const sessionDurationMs = 7 * 24 * 60 * 60 * 1000;
+const shortSessionMs = 12 * 60 * 60 * 1000;
+const sessionRenewAfterMs = 24 * 60 * 60 * 1000; // renew a remembered session at most once a day
+const lastSeenEveryMs = 5 * 60 * 1000;
 
 mkdirSync(uploadDir, { recursive: true });
 
@@ -72,6 +77,15 @@ for (const [name, definition] of [
   ["paid_at", "TEXT NOT NULL DEFAULT ''"],
 ]) {
   if (!invoiceColumns.has(name)) database.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`);
+}
+const sessionColumns = new Set(database.prepare("PRAGMA table_info(sessions)").all().map((column) => column.name));
+for (const [name, definition] of [
+  ["created_at", "INTEGER NOT NULL DEFAULT 0"],
+  ["last_seen_at", "INTEGER NOT NULL DEFAULT 0"],
+  ["user_agent", "TEXT NOT NULL DEFAULT ''"],
+  ["persistent", "INTEGER NOT NULL DEFAULT 1"],
+]) {
+  if (!sessionColumns.has(name)) database.exec(`ALTER TABLE sessions ADD COLUMN ${name} ${definition}`);
 }
 database.exec(`
   CREATE INDEX IF NOT EXISTS invoices_user_hash_idx ON invoices(user_id, file_hash);
@@ -208,8 +222,10 @@ const loginIpLimiter = rateLimit({
   windowMs: 15 * 60 * 1000, max: 50, key: (req) => `login-ip:${req.ip}`,
   message: "Too many sign-in attempts. Try again in 15 minutes.",
 });
+// Sign-ups per network per hour. Override with LEDGERAI_REGISTER_LIMIT (the test suite raises it).
+const registerLimit = Math.max(1, Number.parseInt(process.env.LEDGERAI_REGISTER_LIMIT, 10) || 10);
 const registerLimiter = rateLimit({
-  windowMs: 60 * 60 * 1000, max: 10, key: (req) => `register:${req.ip}`,
+  windowMs: 60 * 60 * 1000, max: registerLimit, key: (req) => `register:${req.ip}`,
   message: "Too many accounts created from this network. Try again later.",
 });
 // AI calls cost money (or free-tier quota), so cap them per user.
@@ -235,32 +251,60 @@ const publicUser = (user) => ({
   signInCount: user.sign_in_count,
 });
 
+// maxAgeSeconds = null makes a browser-session cookie (deleted when the browser closes).
 function setSessionCookie(res, sessionId, maxAgeSeconds) {
   const secure = isProduction ? "; Secure" : "";
-  res.setHeader("Set-Cookie", `${sessionCookieName}=${sessionId}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${maxAgeSeconds}${secure}`);
+  const maxAge = maxAgeSeconds === null ? "" : `; Max-Age=${maxAgeSeconds}`;
+  res.setHeader("Set-Cookie", `${sessionCookieName}=${sessionId}; HttpOnly; Path=/; SameSite=Lax${maxAge}${secure}`);
 }
 
-function issueSession(res, user) {
+// A short public id for a session, so the browser can name one to sign out without ever seeing its secret.
+const sessionPublicId = (idHash) => idHash.slice(0, 16);
+
+// "Chrome on macOS" from a user-agent string, for the devices list and the activity log.
+function describeDevice(userAgent = "") {
+  const browser = /Edg\//.test(userAgent) ? "Edge" : /OPR\/|Opera/.test(userAgent) ? "Opera" : /Firefox\//.test(userAgent) ? "Firefox"
+    : /Chrome\//.test(userAgent) ? "Chrome" : /Safari\//.test(userAgent) ? "Safari" : /curl|node|undici/i.test(userAgent) ? "Script" : "Browser";
+  const system = /iPhone|iPad/.test(userAgent) ? "iOS" : /Android/.test(userAgent) ? "Android" : /Mac OS X|Macintosh/.test(userAgent) ? "macOS"
+    : /Windows/.test(userAgent) ? "Windows" : /Linux/.test(userAgent) ? "Linux" : "";
+  return system ? `${browser} on ${system}` : browser;
+}
+
+function issueSession(req, res, user, { persistent = true } = {}) {
+  // End whatever session this browser already had, so signing in never leaves an orphan behind.
+  const previous = sessionIdFromRequest(req);
+  if (previous) database.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sessionHash(previous));
   const sessionId = randomBytes(32).toString("base64url");
-  database.prepare("INSERT INTO sessions (id_hash, user_id, expires_at) VALUES (?, ?, ?)")
-    .run(sessionHash(sessionId), user.id, Date.now() + sessionDurationMs);
-  setSessionCookie(res, sessionId, sessionDurationMs / 1000);
+  const now = Date.now();
+  database.prepare(`INSERT INTO sessions (id_hash, user_id, expires_at, created_at, last_seen_at, user_agent, persistent)
+    VALUES (?, ?, ?, ?, ?, ?, ?)`)
+    .run(sessionHash(sessionId), user.id, now + (persistent ? sessionDurationMs : shortSessionMs), now, now,
+      String(req.headers["user-agent"] || "").slice(0, 300), persistent ? 1 : 0);
+  setSessionCookie(res, sessionId, persistent ? sessionDurationMs / 1000 : null);
   return publicUser(user);
 }
 
 function requireUser(req, res, next) {
   const sessionId = sessionIdFromRequest(req);
-  if (!sessionId) return res.status(401).json({ error: "Please sign in to continue." });
+  if (!sessionId) return res.status(401).json({ error: "Please sign in to continue.", code: "NOT_SIGNED_IN" });
 
+  const now = Date.now();
   const session = database.prepare(`
-    SELECT users.*, sessions.id_hash
+    SELECT users.*, sessions.id_hash, sessions.expires_at, sessions.last_seen_at, sessions.persistent
     FROM sessions JOIN users ON users.id = sessions.user_id
     WHERE sessions.id_hash = ? AND sessions.expires_at > ?
-  `).get(sessionHash(sessionId), Date.now());
+  `).get(sessionHash(sessionId), now);
 
   if (!session) {
     setSessionCookie(res, "", 0);
-    return res.status(401).json({ error: "Your session has expired. Please sign in again." });
+    return res.status(401).json({ error: "Your session has expired. Please sign in again.", code: "SESSION_EXPIRED" });
+  }
+  // Remembered sessions slide: in daily use you stay signed in; after 7 idle days you're signed out.
+  if (session.persistent && session.expires_at - now < sessionDurationMs - sessionRenewAfterMs) {
+    database.prepare("UPDATE sessions SET expires_at = ?, last_seen_at = ? WHERE id_hash = ?").run(now + sessionDurationMs, now, session.id_hash);
+    setSessionCookie(res, sessionId, sessionDurationMs / 1000);
+  } else if (now - session.last_seen_at > lastSeenEveryMs) {
+    database.prepare("UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?").run(now, session.id_hash);
   }
   req.user = session;
   req.sessionIdHash = session.id_hash;
@@ -287,7 +331,10 @@ app.post("/api/auth/register", registerLimiter, (req, res) => {
     if (error.code === "SQLITE_CONSTRAINT_UNIQUE") return res.status(409).json({ error: "An account with this email already exists." });
     throw error;
   }
-  res.status(201).json({ user: issueSession(res, user) });
+  const persistent = req.body.remember !== false;
+  const publicProfile = issueSession(req, res, user, { persistent });
+  logEvent(user, { kind: "account", message: `Created the account and signed in on ${describeDevice(req.headers["user-agent"])}` });
+  res.status(201).json({ user: publicProfile });
 });
 
 app.post("/api/auth/login", loginIpLimiter, loginLimiter, (req, res) => {
@@ -298,12 +345,23 @@ app.post("/api/auth/login", loginIpLimiter, loginLimiter, (req, res) => {
 
   const actualHash = Buffer.from(passwordHash(password, user?.password_salt ?? dummySalt), "hex");
   const expectedHash = Buffer.from(user?.password_hash ?? dummyHash, "hex");
-  if (!timingSafeEqual(actualHash, expectedHash) || !user) return res.status(401).json({ error: "Email or password is incorrect." });
+  if (!timingSafeEqual(actualHash, expectedHash) || !user) {
+    // Visible to the account owner in their activity log (rate limiting caps how many can pile up).
+    if (user) logEvent(user, { kind: "account", message: `Failed sign-in attempt on ${describeDevice(req.headers["user-agent"])}` });
+    return res.status(401).json({ error: "Email or password is incorrect." });
+  }
 
   const now = new Date().toISOString();
   database.prepare("UPDATE users SET last_login_at = ?, sign_in_count = sign_in_count + 1 WHERE id = ?").run(now, user.id);
   const updatedUser = database.prepare("SELECT * FROM users WHERE id = ?").get(user.id);
-  res.json({ user: issueSession(res, updatedUser) });
+  const persistent = req.body.remember !== false;
+  const publicProfile = { ...issueSession(req, res, updatedUser, { persistent }), previousLoginAt: user.last_login_at };
+  logEvent(updatedUser, {
+    kind: "account",
+    message: `Signed in on ${describeDevice(req.headers["user-agent"])}`,
+    details: [persistent ? "Kept signed in for 7 days" : "Signed in until the browser closes"],
+  });
+  res.json({ user: publicProfile });
 });
 
 app.get("/api/auth/me", (req, res) => {
@@ -341,10 +399,52 @@ app.post("/api/auth/sessions/revoke-others", requireUser, (req, res) => {
   res.json({ signedOut: result.changes });
 });
 
+// Signing out always succeeds and always clears the cookie, even if the session had already expired.
 app.post("/api/auth/logout", (req, res) => {
   const sessionId = sessionIdFromRequest(req);
-  if (sessionId) database.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sessionHash(sessionId));
+  if (sessionId) {
+    const session = database.prepare("SELECT users.id, users.email FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.id_hash = ?")
+      .get(sessionHash(sessionId));
+    database.prepare("DELETE FROM sessions WHERE id_hash = ?").run(sessionHash(sessionId));
+    if (session) logEvent(session, { kind: "account", message: `Signed out on ${describeDevice(req.headers["user-agent"])}` });
+  }
   setSessionCookie(res, "", 0);
+  res.status(204).end();
+});
+
+// Sign out of every device, including this one (e.g. after losing a laptop).
+app.post("/api/auth/logout-all", requireUser, (req, res) => {
+  const result = database.prepare("DELETE FROM sessions WHERE user_id = ?").run(req.user.id);
+  logEvent(req.user, { kind: "account", message: `Signed out everywhere (${result.changes} session${result.changes === 1 ? "" : "s"})` });
+  setSessionCookie(res, "", 0);
+  res.status(204).end();
+});
+
+app.get("/api/auth/sessions", requireUser, (req, res) => {
+  const rows = database.prepare("SELECT * FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC")
+    .all(req.user.id, Date.now());
+  res.json({
+    sessions: rows.map((row) => ({
+      id: sessionPublicId(row.id_hash),
+      current: row.id_hash === req.sessionIdHash,
+      device: describeDevice(row.user_agent),
+      createdAt: row.created_at ? new Date(row.created_at).toISOString() : null,
+      lastSeenAt: row.last_seen_at ? new Date(row.last_seen_at).toISOString() : null,
+      expiresAt: new Date(row.expires_at).toISOString(),
+      persistent: Boolean(row.persistent),
+    })),
+  });
+});
+
+// Sign out one other device. To end this one, use /api/auth/logout.
+app.delete("/api/auth/sessions/:sessionId", requireUser, (req, res) => {
+  const publicId = String(req.params.sessionId || "");
+  if (!/^[0-9a-f]{16}$/.test(publicId)) return res.status(404).json({ error: "Session not found." });
+  if (sessionPublicId(req.sessionIdHash) === publicId) return res.status(400).json({ error: "Use Sign out to end this session." });
+  const row = database.prepare("SELECT id_hash, user_agent FROM sessions WHERE user_id = ? AND substr(id_hash, 1, 16) = ?").get(req.user.id, publicId);
+  if (!row) return res.status(404).json({ error: "Session not found." });
+  database.prepare("DELETE FROM sessions WHERE id_hash = ?").run(row.id_hash);
+  logEvent(req.user, { kind: "account", message: `Signed out ${describeDevice(row.user_agent)} remotely` });
   res.status(204).end();
 });
 

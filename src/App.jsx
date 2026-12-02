@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
-import { requestJson } from "./utils/api";
+import { requestJson, UNAUTHORIZED_EVENT } from "./utils/api";
 
 import PublicSite from "./pages/public/PublicSite";
 import LoginPage from "./pages/LoginPage";
@@ -21,6 +21,10 @@ import UploadModal from "./modals/UploadModal";
 const DEFAULT_SETTINGS = {
   companyName: "", companyGstin: "", paymentTermsDays: 30, requireCleanApproval: false, highValueThreshold: 0,
 };
+
+// Tells other open tabs when this one signs in or out, so they follow.
+const authChannel = typeof BroadcastChannel === "undefined" ? null : new BroadcastChannel("ledgerai-auth");
+const announce = (type) => authChannel?.postMessage({ type });
 
 // Settings are optional for the app to work: fall back to defaults if they can't be loaded.
 const loadSettings = () =>
@@ -49,6 +53,77 @@ function App() {
 
   const [loginMode, setLoginMode] = useState("register");
   const [pendingView, setPendingView] = useState("dashboard");
+  // Shown on the login screen after signing out or when a session ends, e.g. "Your session expired".
+  const [loginNotice, setLoginNotice] = useState("");
+  const [lastEmail, setLastEmail] = useState("");
+  const [settingsTab, setSettingsTab] = useState({ name: "Company", nonce: 0 });
+
+  // Event handlers registered once need the latest values.
+  const currentUserRef = useRef(null);
+  const viewRef = useRef(view);
+  useEffect(() => { currentUserRef.current = currentUser; viewRef.current = view; });
+
+  const loadAccount = async (user) => {
+    const [result, saved] = await Promise.all([
+      requestJson("/api/invoices").catch(() => ({ invoices: [] })),
+      loadSettings(),
+    ]);
+    setCurrentUser(user);
+    setInvoices(result.invoices);
+    if (saved) setSettings(saved);
+  };
+
+  // Leave the app and show the sign-in form. Data from the account is cleared from memory.
+  const endSession = (notice, { returnTo = "dashboard" } = {}) => {
+    if (currentUserRef.current) setLastEmail(currentUserRef.current.email);
+    currentUserRef.current = null;
+    setCurrentUser(null);
+    setInvoices([]);
+    setSettings(DEFAULT_SETTINGS);
+    setReviewInvoice(null);
+    setShowUpload(false);
+    setLoginMode("login");
+    setLoginNotice(notice);
+    setPendingView(returnTo === "review" ? "invoices" : returnTo);
+    setScreen("login");
+  };
+
+  useEffect(() => {
+    // The server rejected this browser's session (expired, or signed out from another device).
+    const onUnauthorized = () => {
+      if (!currentUserRef.current) return;
+      endSession("Your session has ended. Sign in again to pick up where you left off.", { returnTo: viewRef.current });
+    };
+    // Another tab signed out or in.
+    const onMessage = async ({ data }) => {
+      if (data?.type === "signed-out" && currentUserRef.current) {
+        endSession("You signed out in another tab.");
+      } else if (data?.type === "signed-in" && !currentUserRef.current) {
+        const { user } = await requestJson("/api/auth/me").catch(() => ({ user: null }));
+        if (!user) return;
+        await loadAccount(user);
+        setLoginNotice("");
+        setView("dashboard");
+        setScreen("app");
+      }
+    };
+    // Coming back to a tab after a while: check the session is still valid before the user starts working.
+    const onVisible = () => {
+      if (document.visibilityState === "visible" && currentUserRef.current) {
+        requestJson("/api/auth/me")
+          .then(({ user }) => { if (!user) onUnauthorized(); })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+    authChannel?.addEventListener("message", onMessage);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener(UNAUTHORIZED_EVENT, onUnauthorized);
+      authChannel?.removeEventListener("message", onMessage);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     let active = true;
@@ -61,15 +136,8 @@ function App() {
       .then(async ({ user }) => {
         if (!user) return;
 
-        const [result, saved] = await Promise.all([
-          requestJson("/api/invoices"),
-          loadSettings(),
-        ]);
-
         if (active) {
-          setCurrentUser(user);
-          setInvoices(result.invoices);
-          if (saved) setSettings(saved);
+          await loadAccount(user);
           setScreen("app");
         }
       })
@@ -88,7 +156,8 @@ function App() {
   const handleAuth = async (
     email,
     password,
-    mode
+    mode,
+    remember = true
   ) => {
     const { user } = await requestJson(
       `/api/auth/${mode}`,
@@ -100,35 +169,37 @@ function App() {
         body: JSON.stringify({
           email,
           password,
+          remember,
         }),
       }
     );
 
+    currentUserRef.current = user;
     setCurrentUser(user);
+    setLoginNotice("");
     setView(pendingView);
     setScreen("app");
+    announce("signed-in");
 
     // Already signed in; a failure loading data must not send the user back to the login form.
-    const [result, saved] = await Promise.all([
-      requestJson("/api/invoices").catch(() => ({ invoices: [] })),
-      loadSettings(),
-    ]);
-    setInvoices(result.invoices);
-    if (saved) setSettings(saved);
+    await loadAccount(user);
   };
 
-  const handleSignOut = async () => {
+  // scope "all" signs out every device, including this one.
+  const handleSignOut = async (scope = "this") => {
     try {
-      await requestJson("/api/auth/logout", {
-        method: "POST",
-      });
-    } finally {
-      setCurrentUser(null);
-      setInvoices([]);
-      setSettings(DEFAULT_SETTINGS);
-      setReviewInvoice(null);
-      setScreen("landing");
+      await requestJson(scope === "all" ? "/api/auth/logout-all" : "/api/auth/logout", { method: "POST" });
+    } catch {
+      // Already signed out on the server (e.g. expired); still leave the app.
     }
+    announce("signed-out");
+    endSession(scope === "all" ? "You've been signed out on every device." : "You've been signed out.");
+  };
+
+  const openAccountSettings = () => {
+    setSettingsTab((current) => ({ name: "Account", nonce: current.nonce + 1 }));
+    setReviewInvoice(null);
+    setView("settings");
   };
 
   const openReview = (invoice) => {
@@ -209,6 +280,7 @@ function App() {
 
   const changeView = (nextView) => {
     setView(nextView);
+    if (nextView === "settings") setSettingsTab((current) => ({ name: "Company", nonce: current.nonce + 1 }));
     if (nextView === "invoices") setInvoiceView((current) => ({ filter: "All", query: "", nonce: current.nonce + 1 }));
 
     if (nextView !== "review") {
@@ -249,9 +321,12 @@ function App() {
   if (screen === "login") {
     return (
       <LoginPage
+        key={`${loginMode}|${loginNotice}`}
         onSignIn={handleAuth}
         initialMode={loginMode}
-        onBack={() => setScreen("landing")}
+        notice={loginNotice}
+        defaultEmail={lastEmail}
+        onBack={() => { setLoginNotice(""); setScreen("landing"); }}
       />
     );
   }
@@ -275,12 +350,15 @@ function App() {
         setView={changeView}
         currentUser={currentUser}
         companyName={settings.companyName}
+        onSignOut={() => handleSignOut()}
       />
 
       <div className="flex-1 flex flex-col min-w-0">
         <Topbar
           title={titles[view] || "Overview"}
-          onSignOut={handleSignOut}
+          onSignOut={() => handleSignOut()}
+          onSignOutAll={() => handleSignOut("all")}
+          onOpenAccount={openAccountSettings}
           currentUser={currentUser}
           invoices={invoices}
           onOpenInvoice={openReview}
@@ -331,6 +409,9 @@ function App() {
 
           {view === "settings" && (
             <SettingsPage
+              key={settingsTab.nonce}
+              initialTab={settingsTab.name}
+              onSignOutAll={() => handleSignOut("all")}
               settings={settings}
               currentUser={currentUser}
               aiStatus={aiStatus}

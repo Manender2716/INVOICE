@@ -47,8 +47,8 @@ function SaveBar({ saving, dirty, message }) {
   );
 }
 
-export default function SettingsPage({ settings, onSaved, currentUser, aiStatus, onOpenInvoice, invoiceIds }) {
-  const [tab, setTab] = useState("Company");
+export default function SettingsPage({ settings, onSaved, currentUser, aiStatus, onOpenInvoice, invoiceIds, initialTab = "Company", onSignOutAll }) {
+  const [tab, setTab] = useState(tabs.includes(initialTab) ? initialTab : "Company");
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState(null);
@@ -177,7 +177,7 @@ export default function SettingsPage({ settings, onSaved, currentUser, aiStatus,
           </form>
         )}
 
-        {tab === "Account" && <AccountSettings currentUser={currentUser} />}
+        {tab === "Account" && <AccountSettings currentUser={currentUser} onSignOutAll={onSignOutAll} />}
 
         {tab === "Activity log" && <ActivityLog onOpenInvoice={onOpenInvoice} invoiceIds={invoiceIds} />}
 
@@ -208,14 +208,19 @@ export default function SettingsPage({ settings, onSaved, currentUser, aiStatus,
   );
 }
 
-function AccountSettings({ currentUser }) {
+const deviceTime = (iso) =>
+  iso ? new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "—";
+
+function AccountSettings({ currentUser, onSignOutAll }) {
   const [passwords, setPasswords] = useState({ currentPassword: "", newPassword: "", confirm: "" });
-  const [sessions, setSessions] = useState(null);
+  const [sessions, setSessions] = useState(null); // devices signed in to this account
+  const loadSessions = () =>
+    requestJson("/api/auth/sessions").then((result) => setSessions(result.sessions)).catch(() => {});
   const [message, setMessage] = useState(null);
   const [busy, setBusy] = useState("");
 
   useEffect(() => {
-    requestJson("/api/settings").then((result) => setSessions(result.activeSessions)).catch(() => {});
+    loadSessions();
   }, []);
 
   const changePassword = async (event) => {
@@ -230,8 +235,22 @@ function AccountSettings({ currentUser }) {
         body: JSON.stringify({ currentPassword: passwords.currentPassword, newPassword: passwords.newPassword }),
       });
       setPasswords({ currentPassword: "", newPassword: "", confirm: "" });
-      setSessions(1);
+      loadSessions();
       setMessage({ tone: "ok", text: "Password changed. Other devices have been signed out." });
+    } catch (error) {
+      setMessage({ tone: "error", text: error.message });
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const signOutDevice = async (session) => {
+    setBusy(session.id);
+    setMessage(null);
+    try {
+      await requestJson(`/api/auth/sessions/${session.id}`, { method: "DELETE" });
+      await loadSessions();
+      setMessage({ tone: "ok", text: `Signed out ${session.device}.` });
     } catch (error) {
       setMessage({ tone: "error", text: error.message });
     } finally {
@@ -244,7 +263,7 @@ function AccountSettings({ currentUser }) {
     setMessage(null);
     try {
       const { signedOut } = await requestJson("/api/auth/sessions/revoke-others", { method: "POST" });
-      setSessions(1);
+      loadSessions();
       setMessage({ tone: "ok", text: signedOut ? `Signed out ${signedOut} other session${signedOut === 1 ? "" : "s"}.` : "No other sessions were active." });
     } catch (error) {
       setMessage({ tone: "error", text: error.message });
@@ -287,17 +306,50 @@ function AccountSettings({ currentUser }) {
         </button>
       </form>
 
-      <div className="border-t border-slate-200 pt-5 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h3 className="font-medium text-sm">Sessions</h3>
-          <p className="text-sm text-slate-500 mt-0.5">
-            {sessions === null ? "Checking…" : `Signed in on ${sessions} device${sessions === 1 ? "" : "s"} or browser${sessions === 1 ? "" : "s"}, including this one.`}
-          </p>
+      <div className="border-t border-slate-200 pt-5">
+        <h3 className="font-medium text-sm">Where you're signed in</h3>
+        <p className="text-sm text-slate-500 mt-0.5">
+          Sign out any device you don't recognise, then change your password.
+        </p>
+        {sessions === null ? (
+          <p className="text-sm text-slate-500 mt-3">Checking…</p>
+        ) : (
+          <ul className="mt-3 divide-y divide-slate-100 border border-slate-200 rounded-lg">
+            {sessions.map((session) => (
+              <li key={session.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm">
+                <div className="min-w-0">
+                  <p className="font-medium">
+                    {session.device}
+                    {session.current && <span className="ml-2 text-xs font-medium text-emerald-700 bg-emerald-50 ring-1 ring-emerald-200 rounded-full px-2 py-0.5">This device</span>}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    Signed in {deviceTime(session.createdAt)} · last active {deviceTime(session.lastSeenAt)}
+                    {session.persistent ? "" : " · ends when the browser closes"}
+                  </p>
+                </div>
+                {!session.current && (
+                  <button onClick={() => signOutDevice(session)} disabled={Boolean(busy)}
+                    className="text-xs border border-slate-300 px-3 py-1.5 rounded-lg hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap">
+                    {busy === session.id ? "Signing out…" : "Sign out"}
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button onClick={signOutOthers} disabled={Boolean(busy) || !sessions || sessions.length <= 1}
+            className="border border-slate-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
+            {busy === "sessions" ? "Signing out…" : "Sign out other devices"}
+          </button>
+          <button
+            onClick={() => { if (window.confirm("Sign out on every device, including this one?")) onSignOutAll?.(); }}
+            disabled={Boolean(busy)}
+            className="border border-rose-200 text-rose-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-rose-50 disabled:opacity-50"
+          >
+            Sign out everywhere
+          </button>
         </div>
-        <button onClick={signOutOthers} disabled={busy === "sessions" || sessions === 1}
-          className="border border-slate-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
-          {busy === "sessions" ? "Signing out…" : "Sign out other devices"}
-        </button>
       </div>
 
       <div className="border-t border-slate-200 pt-5 flex flex-wrap items-center justify-between gap-3">
