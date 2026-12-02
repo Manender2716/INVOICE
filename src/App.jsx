@@ -11,6 +11,7 @@ import ReviewPage from "./pages/ReviewPage";
 import VendorsPage from "./pages/VendorsPage";
 import SettingsPage from "./pages/SettingsPage";
 import PurchaseOrdersPage from "./pages/PurchaseOrdersPage";
+import GstReconciliationPage from "./pages/GstReconciliationPage";
 import ReportsPage from "./pages/ReportsPage";
 
 import Sidebar from "./components/Sidebar";
@@ -239,6 +240,7 @@ function App() {
     vendors: "Vendors",
     "purchase orders": "Purchase Orders",
     reports: "Reports",
+    "gst reconciliation": "GST Reconciliation",
     settings: "Settings",
   };
 
@@ -313,6 +315,10 @@ function App() {
 
           {view === "reports" && (
             <ReportsPage invoices={invoices} />
+          )}
+
+          {view === "gst reconciliation" && (
+            <GstReconciliationPage invoices={invoices} openReview={openReview} />
           )}
         </div>
       </div>

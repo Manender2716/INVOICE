@@ -36,7 +36,7 @@ export default function ProductPage({ goApp }) {
   return (
     <>
       <PageHero eyebrow="Product" title="Everything between receiving an invoice and paying it">
-        Six connected tools that turn a pile of PDFs into checked, matched, payment-ready invoices.
+        Connected tools that turn a pile of PDFs into checked, matched, payment-ready invoices.
       </PageHero>
 
       <Section>
@@ -132,7 +132,7 @@ export default function ProductPage({ goApp }) {
           points={[
             "Dashboard totals for overdue, due in the next 7 days, and due later",
             "Most urgent invoices first, with those still needing approval flagged",
-            "No due date on the invoice? 30-day terms are assumed and clearly marked",
+            "No due date on the invoice? Your default payment terms are used and clearly marked",
             "Paid invoices show whether they were paid on time or late",
           ]}
         >
@@ -148,12 +148,35 @@ export default function ProductPage({ goApp }) {
         </Feature>
 
         <Feature
+          eyebrow="GSTR-2B reconciliation"
+          title="Claim every rupee of input tax credit"
+          points={[
+            "Import the GSTR-2B JSON from the GST portal, or a CSV",
+            "Every invoice is matched by supplier GSTIN and invoice number",
+            "See which invoices suppliers haven't reported, so your credit isn't at risk",
+            "Spot amount and date mismatches, blocked credit, and invoices missing from your books",
+            "Export a follow-up list for suppliers as CSV",
+          ]}
+        >
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 text-emerald-800 p-3"><p>Matched</p><p className="text-base font-semibold">42</p></div>
+            <div className="rounded-lg border border-rose-200 bg-rose-50 text-rose-800 p-3"><p>Not in 2B</p><p className="text-base font-semibold">{inr(18900)}</p></div>
+            <div className="rounded-lg border border-amber-200 bg-amber-50 text-amber-800 p-3"><p>Mismatch</p><p className="text-base font-semibold">3</p></div>
+          </div>
+          <div className="mt-3 text-sm divide-y divide-slate-100">
+            <p className="flex justify-between py-2"><span>Shree Ganesh Steels · SG/1187</span><span className="text-rose-700 text-xs">Not reported by supplier</span></p>
+            <p className="flex justify-between py-2"><span>Kaveri Logistics · KL-0412</span><span className="text-amber-700 text-xs">GST differs by {inr(540)}</span></p>
+          </div>
+        </Feature>
+
+        <Feature
+          flip
           eyebrow="Review & approval"
           title="Decide with everything in one place"
           points={[
             "The invoice document sits next to its extracted fields and check results",
             "Approve, reject, reopen or mark as paid — every decision is saved",
-            "Approving an invoice with failed checks asks for confirmation",
+            "Failed checks need confirmation to approve, or block approval entirely if you choose",
             "Only approved invoices can be marked as paid",
           ]}
         >
@@ -165,7 +188,6 @@ export default function ProductPage({ goApp }) {
         </Feature>
 
         <Feature
-          flip
           eyebrow="Supplier pre-check & vendors"
           title="Fewer rejected invoices, on both sides"
           points={[
@@ -185,7 +207,7 @@ export default function ProductPage({ goApp }) {
       <Section title="On the roadmap" subtitle="Not available yet — listed so you know what's coming." className="border-t border-slate-200">
         <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4 text-sm">
           {[
-            ["Reports", "Spend by vendor and month, GST input-credit totals, ageing."],
+            ["Email reminders", "A daily summary of what's due, overdue and waiting for approval."],
             ["Tally / Excel export", "Export checked invoices for your accounting software."],
             ["Teams & roles", "Uploader, approver and admin roles with approval limits."],
             ["Audit trail", "Full history of who changed or approved what, and when."],

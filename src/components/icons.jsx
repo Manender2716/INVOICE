@@ -106,6 +106,17 @@ export const I = {
     />
   ),
 
+  gst: (
+    <Icon
+      d={
+        <>
+          <path d="M9 11l3 3 8-8" />
+          <path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9" />
+        </>
+      }
+    />
+  ),
+
   settings: (
     <Icon
       d={
