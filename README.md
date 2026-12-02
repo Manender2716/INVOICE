@@ -6,7 +6,13 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 
 - **Dashboard:** View invoice statistics and workflow summaries.
 - **Payment Due Tracking:** The dashboard shows unpaid invoices that are overdue, due in the next 7 days, or due later, with totals. Invoices are listed most urgent first, and those still awaiting approval are flagged so they can be approved before the due date. The invoice list has a Due column and Overdue / Due this week filters. When an invoice has no due date, your default payment terms from Settings (30 days unless changed) are assumed and marked with `*`. Paid invoices show whether they were paid on time or late.
-- **User Authentication:** Register and log in using email and password.
+- **Sign-in and Sign-out:**
+  - **Sign in:** "Keep me signed in" keeps you signed in for 7 days, renewed while you use the app. Untick it on a shared computer to be signed out when the browser closes.
+  - **Sign out:** use the account menu (top right) or the sidebar. "Sign out of all devices" signs out everywhere, including this browser.
+  - **Session ends while you're working:** the app returns you to the sign-in screen with a message and your email filled in. After signing in, you're back on the page you were on.
+  - **Several tabs:** signing in or out in one tab updates the others.
+  - **Devices:** Settings → Account lists every device you're signed in on, so you can sign out any one of them.
+  - **Activity log:** sign-ins, sign-outs and failed sign-in attempts are recorded.
 - **Invoice Management:** Upload and view invoices.
 - **AI Invoice Extraction:** Upload a PDF or photo and AI (Google Gemini on the free tier, or Anthropic Claude) reads the vendor, GSTIN, invoice number, dates, PO, subtotal, GST and total. Hard-to-read fields are highlighted so a person confirms them before saving.
 - **Automatic Validation:** Every invoice is checked on the server when it is saved:
@@ -208,9 +214,12 @@ Each user can also download their own data from Settings → Account.
 | Method | Endpoint | Description |
 |---|---|---|
 | POST | `/api/auth/register` | Register a new user |
-| POST | `/api/auth/login` | Authenticate a user |
+| POST | `/api/auth/login` | Sign in (`remember: false` for a browser-session sign-in) |
 | GET | `/api/auth/me` | Check the current session |
-| POST | `/api/auth/logout` | Log out |
+| POST | `/api/auth/logout` | Sign out this browser (always succeeds) |
+| POST | `/api/auth/logout-all` | Sign out every device, including this one |
+| GET | `/api/auth/sessions` | Devices signed in to this account |
+| DELETE | `/api/auth/sessions/:sessionId` | Sign out one other device |
 | GET | `/api/invoices` | Retrieve invoices |
 | POST | `/api/invoices/extract` | Read invoice fields from a file with AI (file is not stored) |
 | POST | `/api/invoices` | Upload an invoice; runs validation |
@@ -247,9 +256,12 @@ Invoice endpoints require authentication.
 ## 🔐 Security
 
 - Passwords are hashed with scrypt and a per-user salt. Login takes the same time whether or not the email exists.
-- Sessions use HTTP-only, SameSite cookies, marked `Secure` in production. Changing your password signs out your other devices.
+- Sessions use HTTP-only, SameSite cookies, marked `Secure` in production. Only a hash of each session token is stored, so a copy of the database can't be used to sign in.
+- A remembered session lasts 7 days from your last use. Without "Keep me signed in", the cookie ends with the browser, and the server drops the session after 12 hours at most.
+- Signing in replaces the browser's previous session. Changing your password signs out your other devices.
+- Failed sign-in attempts appear in the account's activity log.
 - Requests that change data from another website are blocked.
-- Logins, sign-ups, password changes and AI extraction are rate-limited.
+- Logins, sign-ups, password changes and AI extraction are rate-limited. Sign-ups are capped at 10 per network per hour; change this with `LEDGERAI_REGISTER_LIMIT`.
 - Uploads are checked by their file contents, not just the extension.
 - CSV exports are protected against spreadsheet formula injection.
 - Every change to an invoice is recorded in an audit trail that can't be edited.

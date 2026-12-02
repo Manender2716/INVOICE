@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { I } from "../components/icons";
 
-export default function LoginPage({ onSignIn, onBack, initialMode }) {
-  const [email, setEmail] = useState("");
+export default function LoginPage({ onSignIn, onBack, initialMode, notice: initialNotice = "", defaultEmail = "" }) {
+  const [email, setEmail] = useState(defaultEmail);
+  const [info, setInfo] = useState(initialNotice);
+  const [remember, setRemember] = useState(true);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [notice, setNotice] = useState("");
@@ -14,8 +16,9 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
     event.preventDefault();
     setSubmitting(true);
     setNotice("");
+    setInfo("");
     try {
-      await onSignIn(email, password, mode);
+      await onSignIn(email, password, mode, remember);
     } catch (error) {
       setNotice(error.message);
     } finally {
@@ -50,12 +53,18 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
                 ? "Create an account to manage and review invoices."
                 : "Sign in to review invoices and track their status."}
             </p>
+            {info && (
+              <p role="status" className="mt-5 text-sm bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-lg px-3 py-2">
+                {info}
+              </p>
+            )}
             <form className="mt-6 space-y-4" onSubmit={submit}>
               <label className="block text-sm font-medium text-slate-700">
                 Work email
                 <input
                   type="email"
                   autoComplete="username"
+                  autoFocus={!defaultEmail}
                   required
                   value={email}
                   onChange={(event) => setEmail(event.target.value)}
@@ -75,6 +84,7 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
                     maxLength={256}
                     required
                     value={password}
+                    autoFocus={Boolean(defaultEmail)}
                     onChange={(event) => setPassword(event.target.value)}
                     placeholder={
                       mode === "register"
@@ -107,6 +117,22 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
                   )}
                 </div>
               )}
+              <label className="flex items-start gap-2 text-sm text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={remember}
+                  onChange={(event) => setRemember(event.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  Keep me signed in
+                  <span className="block text-xs text-slate-500">
+                    {remember
+                      ? "For 7 days, renewed while you use it. Untick on a shared computer."
+                      : "You'll be signed out when you close the browser."}
+                  </span>
+                </span>
+              </label>
               {notice && (
                 <p role="alert" className="text-sm text-rose-700">
                   {notice}
@@ -137,6 +163,7 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
               onClick={() => {
                 setMode(mode === "register" ? "login" : "register");
                 setNotice("");
+                setInfo("");
                 setShowReset(false);
               }}
               className="font-medium text-indigo-700 hover:text-indigo-900"
