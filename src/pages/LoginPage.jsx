@@ -8,6 +8,7 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
   const [notice, setNotice] = useState("");
   const [mode, setMode] = useState(initialMode);
   const [submitting, setSubmitting] = useState(false);
+  const [showReset, setShowReset] = useState(false);
 
   const submit = async (event) => {
     event.preventDefault();
@@ -91,6 +92,21 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
                   </button>
                 </div>
               </label>
+              {mode === "login" && (
+                <div className="-mt-2 text-right">
+                  <button type="button" onClick={() => setShowReset((value) => !value)} aria-expanded={showReset}
+                    className="text-xs font-medium text-indigo-700 hover:text-indigo-900">
+                    Forgot password?
+                  </button>
+                  {showReset && (
+                    <p className="mt-2 text-left text-xs leading-5 text-slate-600 bg-slate-50 border border-slate-200 rounded-lg p-3">
+                      Ask whoever runs your LedgerAI server to reset it. They run{" "}
+                      <code className="bg-white border border-slate-200 rounded px-1">npm run reset-password -- you@company.com</code>{" "}
+                      and give you a temporary password. Sign in with it, then change it in Settings → Account.
+                    </p>
+                  )}
+                </div>
+              )}
               {notice && (
                 <p role="alert" className="text-sm text-rose-700">
                   {notice}
@@ -121,6 +137,7 @@ export default function LoginPage({ onSignIn, onBack, initialMode }) {
               onClick={() => {
                 setMode(mode === "register" ? "login" : "register");
                 setNotice("");
+                setShowReset(false);
               }}
               className="font-medium text-indigo-700 hover:text-indigo-900"
             >

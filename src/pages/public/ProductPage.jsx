@@ -176,6 +176,7 @@ export default function ProductPage({ goApp }) {
           points={[
             "The invoice document sits next to its extracted fields and check results",
             "Approve, reject, reopen or mark as paid — every decision is saved",
+            "Fix a wrong field and every check runs again; notes and a full history sit on each invoice",
             "Failed checks need confirmation to approve, or block approval entirely if you choose",
             "Only approved invoices can be marked as paid",
           ]}
@@ -210,7 +211,7 @@ export default function ProductPage({ goApp }) {
             ["Email reminders", "A daily summary of what's due, overdue and waiting for approval."],
             ["Tally / Excel export", "Export checked invoices for your accounting software."],
             ["Teams & roles", "Uploader, approver and admin roles with approval limits."],
-            ["Audit trail", "Full history of who changed or approved what, and when."],
+            ["TDS deduction", "Work out tax deducted at source and the net amount to pay each vendor."],
           ].map(([title, text]) => (
             <div key={title} className="border border-dashed border-slate-300 rounded-xl p-4">
               <p className="font-medium">{title}<SoonBadge /></p>

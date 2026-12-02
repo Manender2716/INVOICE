@@ -17,6 +17,10 @@ LedgerAI is a web-based invoice management application designed to simplify invo
   - **purchase order matching**: the PO must exist in your register, be open, belong to the same vendor (by name or GSTIN), and have enough balance left. Invoices already billed to it count toward the balance.
   Invoices with a failed check are marked **Exception**.
 - **Invoice Review:** View the document next to its extracted fields and check results, then Approve, Reject, Reopen or Mark as paid. Decisions are saved.
+- **Edit and Delete Invoices:** Correct any field on an invoice and every check runs again. Editing an approved invoice withdraws the approval, so it has to be approved again. You can delete a mistaken upload, with an optional reason. Paid invoices are locked: they can't be edited or deleted.
+- **Notes and Audit Trail:** Each invoice has a "Notes & history" timeline. It records the upload, every edit (old → new value), each approval, rejection or payment, any automatic re-check that changed its status, and your notes. Settings → Activity log shows the whole account, including deletions, settings changes, PO and GSTR-2B imports, and password changes. Entries can't be edited or removed.
+- **Search and Alerts:** The top-bar search finds invoices by number, vendor, GSTIN or PO. Use the arrow keys and Enter, or show every match on the Invoices page. The bell counts overdue invoices and exceptions, and links to what's overdue, due this week, waiting for approval or failing checks.
+- **Your Data:** Settings → Account → Download my data exports everything as one JSON file (no passwords).
 - **Supplier Portal:** Suppliers run the same checks before sending an invoice, so errors are fixed before the buyer rejects it.
 - **Purchase Orders:** Keep a PO register: add POs one at a time or import a CSV (sample in `samples/purchase_orders.csv`). It shows how much of each PO is billed and how much is left, and you can close or reopen POs. When POs change, or an invoice is rejected, open invoices are checked again automatically.
 - **Reports:** Pick a period (this month, last month, this quarter, this or last financial year (April–March), or all time) to see:
@@ -67,14 +71,20 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 
 ```text
 INVOICE/
-├── server.mjs
+├── server.mjs            # API server (Express + SQLite)
+├── extract.mjs           # AI extraction (Gemini / Claude)
+├── passwords.mjs         # password hashing shared with scripts
+├── scripts/
+│   └── reset-password.mjs
+├── tests/                # npm test (unit + API tests)
+├── samples/              # sample PO CSV and GSTR-2B files
+├── Dockerfile
 ├── package.json
 ├── index.html
 └── src/
     ├── App.jsx
     ├── main.jsx
     ├── components/
-    ├── data/
     ├── modals/
     ├── pages/
     └── utils/
@@ -150,6 +160,49 @@ To start the production server after building:
 npm start
 ```
 
+The server listens on `127.0.0.1` only. Set `HOST=0.0.0.0` to accept connections from other machines; in that case, put it behind HTTPS, since session cookies are marked `Secure` in production.
+
+### 6. Run the Tests
+
+```bash
+npm test
+```
+
+This runs the unit tests (validation, due dates, reports, GSTR-2B) and API tests. The API tests start the real server on a temporary database, so your data isn't touched.
+
+### 7. Run with Docker
+
+```bash
+docker build -t ledgerai .
+docker run -d --name ledgerai -p 8080:8080 -v ledgerai-data:/data \
+  -e GEMINI_API_KEY=your-key ledgerai
+```
+
+Open http://localhost:8080. Your data lives in the `ledgerai-data` volume, so it survives restarts and upgrades. The AI key is optional.
+
+### Forgotten Passwords
+
+There's no email reset. Whoever runs the server can reset a password:
+
+```bash
+npm run reset-password -- someone@company.com
+# with Docker:
+docker exec ledgerai npm run reset-password -- someone@company.com
+```
+
+This prints a temporary password, signs that user out everywhere, and records the reset in their activity log. They should sign in and change it in Settings → Account.
+
+### Backups
+
+All data is in the data folder (`data/` by default, `/data` in Docker): `ledgerai.sqlite` plus `uploads/` for the invoice files. To back up while the server is running:
+
+```bash
+sqlite3 data/ledgerai.sqlite ".backup 'ledgerai-backup.sqlite'"
+cp -r data/uploads ledgerai-uploads-backup
+```
+
+Each user can also download their own data from Settings → Account.
+
 ## 🔌 API Endpoints
 
 | Method | Endpoint | Description |
@@ -174,6 +227,12 @@ npm start
 | GET | `/api/gstr2b` | Imported GSTR-2B months and their invoices |
 | POST | `/api/gstr2b` | Import a GSTR-2B JSON or CSV (`file`, plus `period` as YYYY-MM for CSV); replaces that month |
 | DELETE | `/api/gstr2b/:importId` | Remove an imported month |
+| PATCH | `/api/invoices/:invoiceId` | Edit an invoice's fields; re-runs checks |
+| DELETE | `/api/invoices/:invoiceId` | Delete an invoice (not paid ones); optional `reason` |
+| POST | `/api/invoices/:invoiceId/notes` | Add a note |
+| GET | `/api/invoices/:invoiceId/events` | An invoice's notes and history |
+| GET | `/api/activity` | Account activity log, newest first (`?limit=`, max 1000) |
+| GET | `/api/export` | Download all your data as JSON |
 
 Invoice endpoints require authentication.
 
@@ -187,12 +246,16 @@ Invoice endpoints require authentication.
 
 ## 🔐 Security
 
-- Passwords are hashed using Node.js cryptographic functions.
-- Authentication uses HTTP-only session cookies.
-- SQLite stores user and invoice records.
-- Uploaded files are handled by the backend.
+- Passwords are hashed with scrypt and a per-user salt. Login takes the same time whether or not the email exists.
+- Sessions use HTTP-only, SameSite cookies, marked `Secure` in production. Changing your password signs out your other devices.
+- Requests that change data from another website are blocked.
+- Logins, sign-ups, password changes and AI extraction are rate-limited.
+- Uploads are checked by their file contents, not just the extension.
+- CSV exports are protected against spreadsheet formula injection.
+- Every change to an invoice is recorded in an audit trail that can't be edited.
+- Each user sees only their own data.
 
-For production use, additional security testing, HTTPS, access controls, backups, and upload validation should be reviewed.
+Not included yet: HTTPS (put the server behind a reverse proxy such as Caddy or nginx), email-based password reset, two-factor login, and team roles.
 
 ## 🗺️ Roadmap
 
@@ -207,7 +270,11 @@ For production use, additional security testing, HTTPS, access controls, backups
 - [x] GSTIN checksum and GST arithmetic validation.
 - [x] Implement invoice-to-purchase-order matching.
 - [x] GSTR-2B reconciliation.
-- [ ] Add testing and production deployment support.
+- [x] Edit, delete, notes and audit trail.
+- [x] Search and alerts.
+- [x] Automated tests, Docker, data export and password reset.
+- [ ] Teams and roles.
+- [ ] Email reminders.
 
 ## 🤝 Contributing
 

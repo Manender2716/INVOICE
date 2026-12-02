@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { requestJson } from "../utils/api";
 import { shortDate } from "../utils/format";
 import { validateGstin } from "../utils/validation";
+import { EventList } from "../components/InvoiceActivity";
 
-const tabs = ["Company", "Invoice rules", "Account", "AI extraction"];
+const tabs = ["Company", "Invoice rules", "Account", "Activity log", "AI extraction"];
 
 // GST state codes, for showing which state a GSTIN belongs to.
 const GST_STATES = {
@@ -46,7 +47,7 @@ function SaveBar({ saving, dirty, message }) {
   );
 }
 
-export default function SettingsPage({ settings, onSaved, currentUser, aiStatus }) {
+export default function SettingsPage({ settings, onSaved, currentUser, aiStatus, onOpenInvoice, invoiceIds }) {
   const [tab, setTab] = useState("Company");
   const [form, setForm] = useState(settings);
   const [saving, setSaving] = useState(false);
@@ -178,6 +179,8 @@ export default function SettingsPage({ settings, onSaved, currentUser, aiStatus 
 
         {tab === "Account" && <AccountSettings currentUser={currentUser} />}
 
+        {tab === "Activity log" && <ActivityLog onOpenInvoice={onOpenInvoice} invoiceIds={invoiceIds} />}
+
         {tab === "AI extraction" && (
           <div className="space-y-4 text-sm">
             <div>
@@ -295,6 +298,43 @@ function AccountSettings({ currentUser }) {
           className="border border-slate-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50 disabled:opacity-50">
           {busy === "sessions" ? "Signing out…" : "Sign out other devices"}
         </button>
+      </div>
+
+      <div className="border-t border-slate-200 pt-5 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 className="font-medium text-sm">Your data</h3>
+          <p className="text-sm text-slate-500 mt-0.5">
+            One JSON file with your settings, invoices and their checks, purchase orders, GSTR-2B imports and the activity log.
+            Invoice documents aren't included.
+          </p>
+        </div>
+        <a href="/api/export" download className="border border-slate-300 px-4 py-2 rounded-lg text-sm font-medium hover:bg-slate-50">
+          Download my data
+        </a>
+      </div>
+    </div>
+  );
+}
+
+function ActivityLog({ onOpenInvoice, invoiceIds }) {
+  const [events, setEvents] = useState(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    requestJson("/api/activity?limit=300")
+      .then((result) => setEvents(result.events))
+      .catch((loadError) => setError(loadError.message));
+  }, []);
+  return (
+    <div>
+      <h2 className="font-semibold">Activity log</h2>
+      <p className="text-sm text-slate-500 mt-1">
+        Everything done in this account, newest first: uploads, edits, approvals, deletions, settings and imports.
+        Entries can't be changed or removed. Showing the latest 300; the full log is in “Download my data”.
+      </p>
+      <div className="mt-5">
+        {error && <p role="alert" className="text-sm text-rose-700">{error}</p>}
+        {events === null && !error && <p className="text-sm text-slate-500">Loading…</p>}
+        {events && <EventList events={events} showInvoice onOpenInvoice={onOpenInvoice} canOpen={(invoiceId) => invoiceIds?.has(invoiceId)} />}
       </div>
     </div>
   );

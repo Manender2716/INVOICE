@@ -43,7 +43,7 @@ const plans = [
     features: [
       ["Everything in Growth"],
       ["Teams, roles and approval limits", "soon"],
-      ["Full audit trail", "soon"],
+      ["Full audit trail and activity log"],
       ["Tally integration", "soon"],
       ["Dedicated onboarding"],
       ["Custom data retention"],

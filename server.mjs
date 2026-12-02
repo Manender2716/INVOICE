@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID, scryptSync, timingSafeEqual, createHash } from "node:crypto";
+import { randomBytes, randomUUID, timingSafeEqual, createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
 import express from "express";
 import multer from "multer";
-import { createServer as createViteServer } from "vite";
+import { passwordHash } from "./passwords.mjs";
 import { extractInvoice, extractionAvailable, extractionProvider, ExtractionError } from "./extract.mjs";
 import { normalizeInvoiceNumber, normalizeVendor, statusFromChecks, validateGstin, validateInvoice } from "./src/utils/validation.js";
 import { MAX_ENTRIES, parseGstr2bCsv, parseGstr2bJson, validPeriod } from "./src/utils/gstr2b.js";
@@ -130,6 +130,18 @@ database.exec(`
     supplier_filing_date TEXT NOT NULL DEFAULT ''
   );
   CREATE INDEX IF NOT EXISTS gstr2b_entries_user ON gstr2b_entries (user_id, period);
+  -- Audit trail. invoice_id is plain text (no foreign key) so history survives an invoice being deleted.
+  CREATE TABLE IF NOT EXISTS events (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    invoice_id TEXT NOT NULL DEFAULT '',
+    kind TEXT NOT NULL,
+    message TEXT NOT NULL,
+    details TEXT NOT NULL DEFAULT '[]',
+    actor TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS events_by_invoice ON events (user_id, invoice_id, created_at);
 `);
 
 database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
@@ -206,7 +218,6 @@ const extractLimiter = rateLimit({
   message: "AI extraction limit reached (30 per hour). Enter the fields manually or try later.",
 });
 
-const passwordHash = (password, salt) => scryptSync(password, salt, 64).toString("hex");
 // Hashed for unknown emails so a failed login takes the same time either way (no account enumeration by timing).
 const dummySalt = randomBytes(16).toString("hex");
 const dummyHash = passwordHash(randomBytes(16).toString("hex"), dummySalt);
@@ -319,12 +330,14 @@ app.post("/api/auth/password", requireUser, passwordChangeLimiter, (req, res) =>
   database.transaction(() => {
     database.prepare("UPDATE users SET password_salt = ?, password_hash = ? WHERE id = ?").run(salt, passwordHash(newPassword, salt), req.user.id);
     database.prepare("DELETE FROM sessions WHERE user_id = ? AND id_hash != ?").run(req.user.id, req.sessionIdHash);
+    logEvent(req.user, { kind: "account", message: "Changed password and signed out other devices" });
   })();
   res.status(204).end();
 });
 
 app.post("/api/auth/sessions/revoke-others", requireUser, (req, res) => {
   const result = database.prepare("DELETE FROM sessions WHERE user_id = ? AND id_hash != ?").run(req.user.id, req.sessionIdHash);
+  if (result.changes) logEvent(req.user, { kind: "account", message: `Signed out ${result.changes} other device${result.changes === 1 ? "" : "s"}` });
   res.json({ signedOut: result.changes });
 });
 
@@ -352,6 +365,19 @@ const settingsToClient = (settings) => ({
 const validationSettings = (settings) => ({
   companyGstin: settings.company_gstin,
   highValueThreshold: settings.high_value_threshold,
+});
+
+// ---------- Audit trail ----------
+
+const rupees = (value) => `₹${Number(value || 0).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+// actor is recorded separately from user_id so the log stays meaningful once accounts have several members.
+function logEvent(user, { invoiceId = "", kind, message, details = [] }) {
+  database.prepare("INSERT INTO events (id, user_id, invoice_id, kind, message, details, actor, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(randomUUID(), user.id, invoiceId, kind, message, JSON.stringify(details), user.email || "", new Date().toISOString());
+}
+const eventToClient = (row) => ({
+  id: row.id, invoiceId: row.invoice_id, kind: row.kind, message: row.message,
+  details: JSON.parse(row.details || "[]"), actor: row.actor, createdAt: row.created_at,
 });
 
 const invoiceToClient = (row, settings = defaultSettings) => ({
@@ -397,6 +423,7 @@ app.put("/api/settings", requireUser, (req, res) => {
   }
   if (!Number.isFinite(highValueThreshold) || highValueThreshold < 0) return res.status(400).json({ error: "High-value limit must be zero or a positive amount." });
 
+  const before = settingsToClient(getSettings(req.user.id));
   database.prepare(`INSERT INTO user_settings (user_id, company_name, company_gstin, payment_terms_days, require_clean_approval, high_value_threshold, updated_at)
     VALUES (@userId, @companyName, @companyGstin, @paymentTermsDays, @requireCleanApproval, @highValueThreshold, @updatedAt)
     ON CONFLICT (user_id) DO UPDATE SET company_name = excluded.company_name, company_gstin = excluded.company_gstin,
@@ -407,9 +434,15 @@ app.put("/api/settings", requireUser, (req, res) => {
       requireCleanApproval: req.body.requireCleanApproval === true ? 1 : 0,
       highValueThreshold, updatedAt: new Date().toISOString(),
     });
+  const after = settingsToClient(getSettings(req.user.id));
+  const labels = { companyName: "Company name", companyGstin: "Company GSTIN", paymentTermsDays: "Payment terms (days)",
+    requireCleanApproval: "Block approval when a check fails", highValueThreshold: "High-value limit" };
+  const changes = Object.keys(labels).filter((key) => before[key] !== after[key])
+    .map((key) => `${labels[key]}: ${before[key] === "" ? "—" : before[key]} → ${after[key] === "" ? "—" : after[key]}`);
+  if (changes.length) logEvent(req.user, { kind: "settings", message: "Updated settings", details: changes });
   // Your GSTIN and the high-value limit feed the checks, so re-check invoices still awaiting a decision.
   recheckOpenInvoices(req.user.id);
-  res.json({ settings: settingsToClient(getSettings(req.user.id)) });
+  res.json({ settings: after });
 });
 
 app.get("/api/invoices", requireUser, (req, res) => {
@@ -513,7 +546,8 @@ const rowToFields = (row) => ({
 
 // Re-run checks on invoices still awaiting a decision, e.g. after a PO is added or another invoice is rejected.
 // Approved, Paid and Rejected invoices keep the checks they were decided on.
-function recheckOpenInvoices(userId) {
+// `actor` is who triggered the re-check (for the audit trail); defaults to a system entry.
+function recheckOpenInvoices(userId, actor = { id: userId, email: "Automatic re-check" }) {
   const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? AND status IN ('Pending Review', 'Exception') ORDER BY created_at")
     .all(userId);
   const update = database.prepare("UPDATE invoices SET checks = ?, status = ? WHERE id = ?");
@@ -527,7 +561,16 @@ function recheckOpenInvoices(userId) {
         po: purchaseOrderLookup(userId, row.po_number, self),
         ...settings,
       });
-      update.run(JSON.stringify(checks), statusFromChecks(checks), row.id);
+      const status = statusFromChecks(checks);
+      update.run(JSON.stringify(checks), status, row.id);
+      if (status !== row.status) {
+        const failed = checks.filter((check) => check.status === "fail").map((check) => check.label);
+        logEvent(actor, {
+          invoiceId: row.id, kind: "recheck",
+          message: `Checks re-run automatically: ${row.status} → ${status}`,
+          details: failed.length ? [`Failing: ${failed.join(", ")}`] : ["All checks pass"],
+        });
+      }
     }
   })();
 }
@@ -544,27 +587,39 @@ app.post("/api/invoices", requireUser, (req, res, next) => {
   }
 });
 
+const fieldLabels = {
+  vendor: "Vendor", invoiceNumber: "Invoice number", poNumber: "PO number", gstin: "Supplier GSTIN",
+  invoiceDate: "Invoice date", dueDate: "Due date", subtotal: "Subtotal", gst: "GST", amount: "Total",
+};
+function parseInvoiceFields(body) {
+  const fields = {
+    vendor: text(body.vendor, 160),
+    invoiceNumber: text(body.invoiceNumber, 80),
+    poNumber: text(body.poNumber, 80),
+    gstin: text(body.gstin, 20).toUpperCase(),
+    invoiceDate: isoDate(body.invoiceDate),
+    dueDate: isoDate(body.dueDate),
+    amount: Number(body.amount),
+    gst: Number(body.gst || 0),
+    subtotal: optionalAmount(body.subtotal),
+  };
+  const amountsValid = [fields.amount, fields.gst, fields.subtotal ?? 0].every((value) => Number.isFinite(value) && value >= 0);
+  if (!fields.vendor || !fields.invoiceNumber || !amountsValid) {
+    return { error: "Enter a vendor, invoice number, and valid non-negative amounts." };
+  }
+  return { fields };
+}
+
 function saveInvoice(req, res) {
   const fileBytes = readFileSync(req.file.path);
   if (!hasValidSignature(fileBytes, req.file.originalname)) {
     unlinkSync(req.file.path);
     return res.status(400).json({ error: invalidFileMessage });
   }
-  const fields = {
-    vendor: text(req.body.vendor, 160),
-    invoiceNumber: text(req.body.invoiceNumber, 80),
-    poNumber: text(req.body.poNumber, 80),
-    gstin: text(req.body.gstin, 20).toUpperCase(),
-    invoiceDate: isoDate(req.body.invoiceDate),
-    dueDate: isoDate(req.body.dueDate),
-    amount: Number(req.body.amount),
-    gst: Number(req.body.gst || 0),
-    subtotal: optionalAmount(req.body.subtotal),
-  };
-  const amountsValid = [fields.amount, fields.gst, fields.subtotal ?? 0].every((value) => Number.isFinite(value) && value >= 0);
-  if (!fields.vendor || !fields.invoiceNumber || !amountsValid) {
+  const { fields, error } = parseInvoiceFields(req.body);
+  if (error) {
     unlinkSync(req.file.path);
-    return res.status(400).json({ error: "Enter a vendor, invoice number, and valid non-negative amounts." });
+    return res.status(400).json({ error });
   }
 
   const fileHash = createHash("sha256").update(fileBytes).digest("hex");
@@ -594,6 +649,12 @@ function saveInvoice(req, res) {
     VALUES (@id, @userId, @vendor, @invoiceNumber, @amount, @gst, @subtotal, @gstin, @invoiceDate, @dueDate,
       @poNumber, @status, @fileName, @filePath, @fileHash, @confidence, @extractedByAi, @checks, @createdAt)`)
     .run(invoice);
+  const failed = checks.filter((check) => check.status === "fail").map((check) => check.label);
+  logEvent(req.user, {
+    invoiceId: invoice.id, kind: "uploaded",
+    message: `Uploaded ${invoice.fileName}${invoice.extractedByAi ? " (fields read by AI, then confirmed)" : ""} — ${invoice.status}`,
+    details: failed.length ? [`Failing: ${failed.join(", ")}`] : ["All checks pass"],
+  });
   const row = database.prepare("SELECT * FROM invoices WHERE id = ?").get(invoice.id);
   res.status(201).json({ invoice: invoiceToClient(row, getSettings(req.user.id)) });
 }
@@ -610,11 +671,103 @@ app.patch("/api/invoices/:invoiceId/status", requireUser, (req, res) => {
     return res.status(409).json({ error: "Your settings require every check to pass before an invoice can be approved." });
   }
   const now = new Date().toISOString();
+  const reason = text(req.body.note, 1000);
   database.prepare("UPDATE invoices SET status = ?, reviewed_at = ?, paid_at = ? WHERE id = ?")
     .run(status, now, status === "Paid" ? now : "", row.id);
+  const verbs = { Approved: "Approved", Rejected: "Rejected", Paid: "Marked as paid", "Pending Review": "Reopened for review" };
+  const failedCount = JSON.parse(row.checks || "[]").filter((check) => check.status === "fail").length;
+  logEvent(req.user, {
+    invoiceId: row.id, kind: "status",
+    message: `${verbs[status]}${status === "Approved" && failedCount ? ` despite ${failedCount} failed check${failedCount === 1 ? "" : "s"}` : ""}`,
+    details: reason ? [`Note: ${reason}`] : [],
+  });
   // Rejecting or reopening changes how much of a PO is billed, which can change other invoices' checks.
   recheckOpenInvoices(req.user.id);
   res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id), settings) });
+});
+
+const sameValue = (a, b) => (a ?? "") === (b ?? "") || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 0.005);
+const showValue = (key, value) =>
+  value === null || value === undefined || value === "" ? "—" : ["subtotal", "gst", "amount"].includes(key) ? rupees(value) : value;
+
+// Correct an invoice's fields. Checks run again; an approved invoice goes back for review if anything changed.
+app.patch("/api/invoices/:invoiceId", requireUser, (req, res) => {
+  const row = database.prepare("SELECT * FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
+  if (!row) return res.status(404).json({ error: "Invoice not found." });
+  if (row.status === "Paid") return res.status(409).json({ error: "Paid invoices are locked and can't be edited." });
+  if (row.status === "Rejected") return res.status(409).json({ error: "Reopen this invoice before editing it." });
+  const { fields, error } = parseInvoiceFields(req.body);
+  if (error) return res.status(400).json({ error });
+  fields.invoiceDate ||= row.invoice_date.slice(0, 10);
+
+  const previous = rowToFields(row);
+  const changes = Object.keys(fieldLabels).filter((key) => !sameValue(previous[key], fields[key]))
+    .map((key) => `${fieldLabels[key]}: ${showValue(key, previous[key])} → ${showValue(key, fields[key])}`);
+  const settings = getSettings(req.user.id);
+  if (changes.length === 0) return res.json({ invoice: invoiceToClient(row, settings) });
+
+  const self = { id: row.id, createdAt: row.created_at };
+  const checks = validateInvoice(fields, {
+    duplicates: findDuplicates(req.user.id, { ...fields, fileHash: row.file_hash }, self),
+    po: purchaseOrderLookup(req.user.id, fields.poNumber, self),
+    ...validationSettings(settings),
+  });
+  const status = statusFromChecks(checks);
+  database.transaction(() => {
+    database.prepare(`UPDATE invoices SET vendor = @vendor, invoice_number = @invoiceNumber, po_number = @poNumber, gstin = @gstin,
+      invoice_date = @invoiceDate, due_date = @dueDate, amount = @amount, gst = @gst, subtotal = @subtotal,
+      checks = @checks, status = @status, reviewed_at = @reviewedAt WHERE id = @id`)
+      .run({ ...fields, checks: JSON.stringify(checks), status, reviewedAt: row.status === "Approved" ? "" : row.reviewed_at, id: row.id });
+    logEvent(req.user, {
+      invoiceId: row.id, kind: "edited",
+      message: row.status === "Approved" ? `Edited — approval withdrawn, now ${status}` : `Edited — ${status}`,
+      details: changes,
+    });
+  })();
+  recheckOpenInvoices(req.user.id);
+  res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id), settings) });
+});
+
+// Delete a mistaken upload. Paid invoices are kept as payment records. The audit trail keeps the deletion.
+app.delete("/api/invoices/:invoiceId", requireUser, (req, res) => {
+  const row = database.prepare("SELECT * FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
+  if (!row) return res.status(404).json({ error: "Invoice not found." });
+  if (row.status === "Paid") return res.status(409).json({ error: "Paid invoices are kept as payment records and can't be deleted." });
+  const reason = text(req.body.reason, 500);
+  database.transaction(() => {
+    database.prepare("DELETE FROM invoices WHERE id = ?").run(row.id);
+    logEvent(req.user, {
+      invoiceId: row.id, kind: "deleted",
+      message: `Deleted invoice ${row.invoice_number} from ${row.vendor} (${rupees(row.amount)}, was ${row.status})`,
+      details: reason ? [`Reason: ${reason}`] : [],
+    });
+  })();
+  if (row.file_path && existsSync(row.file_path)) unlinkSync(row.file_path);
+  recheckOpenInvoices(req.user.id);
+  res.status(204).end();
+});
+
+app.post("/api/invoices/:invoiceId/notes", requireUser, (req, res) => {
+  const row = database.prepare("SELECT id FROM invoices WHERE id = ? AND user_id = ?").get(req.params.invoiceId, req.user.id);
+  if (!row) return res.status(404).json({ error: "Invoice not found." });
+  const note = text(req.body.text, 1000);
+  if (!note) return res.status(400).json({ error: "Write a note first." });
+  logEvent(req.user, { invoiceId: row.id, kind: "note", message: note });
+  res.status(201).json({ events: invoiceEvents(req.user.id, row.id) });
+});
+
+const invoiceEvents = (userId, invoiceId) =>
+  database.prepare("SELECT * FROM events WHERE user_id = ? AND invoice_id = ? ORDER BY created_at, rowid").all(userId, invoiceId).map(eventToClient);
+
+app.get("/api/invoices/:invoiceId/events", requireUser, (req, res) => {
+  res.json({ events: invoiceEvents(req.user.id, req.params.invoiceId) });
+});
+
+// Everything that happened in the account, newest first.
+app.get("/api/activity", requireUser, (req, res) => {
+  const limit = Math.min(Math.max(Number.parseInt(req.query.limit, 10) || 200, 1), 1000);
+  const rows = database.prepare("SELECT * FROM events WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?").all(req.user.id, limit);
+  res.json({ events: rows.map(eventToClient) });
 });
 
 // ---------- Purchase orders ----------
@@ -681,7 +834,14 @@ app.post("/api/purchase-orders", requireUser, (req, res) => {
   })();
 
   if (created === 0 && items.length === 1) return res.status(400).json({ error: skipped[0].reason });
-  if (created) recheckOpenInvoices(req.user.id);
+  if (created) {
+    logEvent(req.user, {
+      kind: "purchase-order",
+      message: items.length === 1 ? `Added purchase order ${text(items[0]?.poNumber, 80)}` : `Imported ${created} purchase order${created === 1 ? "" : "s"}`,
+      details: skipped.length ? [`${skipped.length} skipped`] : [],
+    });
+    recheckOpenInvoices(req.user.id);
+  }
   res.status(created ? 201 : 200).json({ created, skipped, purchaseOrders: listPurchaseOrders(req.user.id) });
 });
 
@@ -691,6 +851,8 @@ app.patch("/api/purchase-orders/:poId", requireUser, (req, res) => {
   const result = database.prepare("UPDATE purchase_orders SET status = ? WHERE id = ? AND user_id = ?")
     .run(status, req.params.poId, req.user.id);
   if (!result.changes) return res.status(404).json({ error: "Purchase order not found." });
+  const po = database.prepare("SELECT po_number FROM purchase_orders WHERE id = ?").get(req.params.poId);
+  logEvent(req.user, { kind: "purchase-order", message: `${status === "Closed" ? "Closed" : "Reopened"} purchase order ${po.po_number}` });
   recheckOpenInvoices(req.user.id);
   res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
 });
@@ -774,13 +936,39 @@ app.post("/api/gstr2b", requireUser, (req, res, next) => {
       });
     }
   })();
+  logEvent(req.user, {
+    kind: "gstr2b",
+    message: `${replaced ? "Re-imported" : "Imported"} GSTR-2B for ${period} (${parsed.entries.length} invoices)`,
+    details: [`File: ${text(req.file.originalname, 160)}`],
+  });
   res.status(201).json({ imported: parsed.entries.length, period, replaced, ...listGstr2b(req.user.id) });
 });
 
 app.delete("/api/gstr2b/:importId", requireUser, (req, res) => {
-  const result = database.prepare("DELETE FROM gstr2b_imports WHERE id = ? AND user_id = ?").run(req.params.importId, req.user.id);
-  if (!result.changes) return res.status(404).json({ error: "Import not found." });
+  const existing = database.prepare("SELECT period FROM gstr2b_imports WHERE id = ? AND user_id = ?").get(req.params.importId, req.user.id);
+  if (!existing) return res.status(404).json({ error: "Import not found." });
+  database.prepare("DELETE FROM gstr2b_imports WHERE id = ?").run(req.params.importId);
+  logEvent(req.user, { kind: "gstr2b", message: `Removed GSTR-2B import for ${existing.period}` });
   res.json(listGstr2b(req.user.id));
+});
+
+// Download everything in the account as one JSON file (no password data, no server file paths).
+app.get("/api/export", requireUser, (req, res) => {
+  const userId = req.user.id;
+  const settings = getSettings(userId);
+  const data = {
+    exportedAt: new Date().toISOString(),
+    format: "ledgerai-export-v1",
+    account: publicUser(req.user),
+    settings: settingsToClient(settings),
+    invoices: database.prepare("SELECT * FROM invoices WHERE user_id = ? ORDER BY created_at").all(userId).map((row) => invoiceToClient(row, settings)),
+    purchaseOrders: listPurchaseOrders(userId),
+    gstr2b: listGstr2b(userId),
+    auditTrail: database.prepare("SELECT * FROM events WHERE user_id = ? ORDER BY created_at, rowid").all(userId).map(eventToClient),
+  };
+  res.setHeader("Content-Disposition", `attachment; filename="ledgerai-export-${data.exportedAt.slice(0, 10)}.json"`);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json(data);
 });
 
 app.get("/api/uploads/:invoiceId", requireUser, (req, res) => {
@@ -814,6 +1002,8 @@ if (isProduction) {
     res.sendFile(path.join(distDir, "index.html"));
   });
 } else {
+  // Vite is a dev dependency, so load it only in development; production serves the built dist/.
+  const { createServer: createViteServer } = await import("vite");
   const vite = await createViteServer({ server: { middlewareMode: true }, appType: "custom" });
   app.use(vite.middlewares);
   app.use(async (req, res, next) => {
@@ -829,6 +1019,8 @@ if (isProduction) {
   });
 }
 
-app.listen(port, "127.0.0.1", () => {
-  console.log(`LedgerAI running at http://127.0.0.1:${port}`);
+// Local-only by default. Set HOST=0.0.0.0 to accept outside connections (e.g. inside Docker, behind a proxy).
+const host = process.env.HOST || "127.0.0.1";
+app.listen(port, host, () => {
+  console.log(`LedgerAI running at http://${host}:${port}`);
 });
