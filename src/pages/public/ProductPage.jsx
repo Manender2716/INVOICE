@@ -189,18 +189,18 @@ export default function ProductPage({ goApp }) {
         </Feature>
 
         <Feature
-          eyebrow="Supplier pre-check & vendors"
-          title="Fewer rejected invoices, on both sides"
+          eyebrow="Vendors"
+          title="Know who you're paying"
           points={[
-            "Suppliers run the same checks before sending, and fix problems first",
             "Vendor list builds itself from your invoices, with totals per vendor",
+            "See invoice count, total billed and open exceptions for each vendor",
             "Vendors that have used more than one GSTIN are flagged for review",
           ]}
         >
-          <div className="space-y-1.5">
-            <CheckRow status="pass" label="Supplier GSTIN is valid" />
-            <CheckRow status="pass" label="Subtotal + GST equals total" />
-            <CheckRow status="fail" label="Purchase order referenced" detail="Add the buyer's PO number before sending." />
+          <div className="text-sm divide-y divide-slate-100">
+            <p className="flex justify-between py-2"><span>Northwind Metals · 12 invoices</span><span className="text-slate-600">₹8,42,500</span></p>
+            <p className="flex justify-between py-2"><span>Bluepeak Logistics · 7 invoices</span><span className="text-slate-600">₹2,15,300</span></p>
+            <p className="flex justify-between py-2"><span>Kavya Office Supplies · 4 invoices</span><span className="text-amber-700 text-xs">2 GSTINs used</span></p>
           </div>
         </Feature>
       </Section>

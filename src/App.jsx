@@ -5,7 +5,6 @@ import { requestJson, UNAUTHORIZED_EVENT } from "./utils/api";
 import PublicSite from "./pages/public/PublicSite";
 import LoginPage from "./pages/LoginPage";
 import Dashboard from "./pages/Dashboard";
-import SupplierPreflight from "./pages/SupplierPreflight";
 import InvoicesPage from "./pages/InvoicesPage";
 import ReviewPage from "./pages/ReviewPage";
 import VendorsPage from "./pages/VendorsPage";
@@ -282,10 +281,8 @@ function App() {
     setView(nextView);
     if (nextView === "settings") setSettingsTab((current) => ({ name: "Company", nonce: current.nonce + 1 }));
     if (nextView === "invoices") setInvoiceView((current) => ({ filter: "All", query: "", nonce: current.nonce + 1 }));
-
-    if (nextView !== "review") {
-      setReviewInvoice(null);
-    }
+    // Opening Review from the menu shows the queue, not the last invoice viewed.
+    setReviewInvoice(null);
   };
 
   if (authChecking) {
@@ -302,11 +299,6 @@ function App() {
         goApp={() => {
           setLoginMode("register");
           setPendingView("dashboard");
-          setScreen("login");
-        }}
-        goSupplier={() => {
-          setLoginMode("register");
-          setPendingView("supplier portal");
           setScreen("login");
         }}
         goLogin={() => {
@@ -334,7 +326,6 @@ function App() {
   const titles = {
     dashboard: "Overview",
     invoices: "Invoices",
-    "supplier portal": "Supplier portal",
     review: "Invoice Review",
     vendors: "Vendors",
     "purchase orders": "Purchase Orders",
@@ -388,13 +379,11 @@ function App() {
             />
           )}
 
-          {view === "supplier portal" && (
-            <SupplierPreflight />
-          )}
-
           {view === "review" && (
             <ReviewPage
               invoice={reviewInvoice}
+              invoices={invoices}
+              openReview={openReview}
               back={() => changeView("invoices")}
               onStatusChange={handleStatusChange}
               onEdit={handleEdit}

@@ -43,7 +43,7 @@ export default function LoginPage({ onSignIn, onBack, initialMode, notice: initi
         <section className="w-full max-w-md">
           <div className="bg-white border border-slate-200 rounded-xl p-6 sm:p-8 shadow-sm">
             <p className="text-xs font-medium uppercase text-indigo-700">
-              Buyer and supplier workspace
+              Invoice workspace
             </p>
             <h1 className="text-2xl font-semibold text-slate-900 mt-2">
               {mode === "register" ? "Create your account" : "Welcome back"}

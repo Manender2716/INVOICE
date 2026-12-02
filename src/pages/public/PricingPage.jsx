@@ -29,7 +29,6 @@ const plans = [
       ["Everything in Starter"],
       ["AI extraction included — no key needed"],
       ["Unlimited purchase orders and CSV import"],
-      ["Supplier pre-check for your vendors"],
       ["Reports with CSV export"],
       ["GSTR-2B reconciliation"],
       ["Email support"],

@@ -1,5 +1,5 @@
 // Invoice validation rules shared by the server (authoritative) and the
-// supplier pre-check page (instant feedback). Pure functions, no dependencies.
+// browser (instant feedback while editing). Pure functions, no dependencies.
 
 const GSTIN_CHARS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/;

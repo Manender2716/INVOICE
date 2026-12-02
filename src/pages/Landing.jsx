@@ -13,7 +13,7 @@ const catches = [
   ["Unauthorised spend", "Invoices without a PO, or against a closed PO, are flagged before anyone approves them."],
 ];
 
-export default function Landing({ go, goApp, goSupplier }) {
+export default function Landing({ go, goApp }) {
   return (
     <>
       <section className="max-w-6xl mx-auto px-6 pt-16 pb-14 grid lg:grid-cols-2 gap-12 items-center">
@@ -37,12 +37,6 @@ export default function Landing({ go, goApp, goSupplier }) {
               See how it works
             </button>
           </div>
-          <p className="text-xs text-slate-500 mt-4">
-            Sending invoices instead?{" "}
-            <button onClick={goSupplier} className="text-indigo-600 hover:text-indigo-800 font-medium">
-              Run a free supplier pre-check →
-            </button>
-          </p>
         </div>
 
         {/* Illustrative review card */}
