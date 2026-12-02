@@ -186,6 +186,22 @@ docker run -d --name ledgerai -p 8080:8080 -v ledgerai-data:/data \
 
 Open http://localhost:8080. Your data lives in the `ledgerai-data` volume, so it survives restarts and upgrades. The AI key is optional.
 
+### 8. Deploy on Render
+
+LedgerAI keeps its SQLite database and uploaded invoices on disk, so it needs a host with a persistent disk.
+
+1. Push the repository to GitHub.
+2. In Render, choose **New → Blueprint** and pick the repository. `render.yaml` sets up a Node web service with a 1 GB disk at `/var/data`.
+3. When asked, enter `GEMINI_API_KEY` or `ANTHROPIC_API_KEY` (optional; leave blank to type invoice details by hand).
+4. Open the `onrender.com` URL once the deploy finishes and create your account.
+
+Notes:
+- A persistent disk needs a paid instance. On the free plan, remove the `disk` block from `render.yaml`. The app then works, but every account and invoice is erased whenever the service restarts or redeploys, so only use it for a demo.
+- `TRUST_PROXY=1` makes rate limits use each visitor's IP address instead of Render's proxy. Don't set it when the server is reached directly.
+- To reset a password, open the service's **Shell** tab and run `npm run reset-password -- you@company.com`.
+
+**Vercel is not supported.** Vercel runs code as short-lived serverless functions with no lasting disk, so the database and uploads would disappear between requests. Its request size limit (4.5 MB) is also below the 10 MB upload limit.
+
 ### Forgotten Passwords
 
 There's no email reset. Whoever runs the server can reset a password:

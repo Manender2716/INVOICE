@@ -162,6 +162,11 @@ database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
 
 const app = express();
 app.disable("x-powered-by");
+// Behind a hosting proxy (Render, Railway, Nginx…), set TRUST_PROXY=1 so req.ip is the visitor's
+// address, not the proxy's. Otherwise every visitor shares one rate-limit bucket.
+// Leave it unset when the server is reached directly, or visitors could fake their IP.
+const trustProxy = Number.parseInt(process.env.TRUST_PROXY, 10);
+if (trustProxy > 0) app.set("trust proxy", trustProxy);
 app.use(express.json({ limit: "1mb" }));
 app.use((req, _res, next) => {
   req.body ??= {}; // Express 5 leaves body undefined when no parser ran

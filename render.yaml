@@ -1,0 +1,26 @@
+# Render Blueprint: New → Blueprint → pick this repo. See README "Deploy on Render".
+services:
+  - type: web
+    name: ledgerai
+    runtime: node
+    plan: starter            # a persistent disk needs a paid instance; the free plan loses all data on restart
+    buildCommand: npm ci && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/config
+    disk:
+      name: ledgerai-data
+      mountPath: /var/data   # SQLite database and uploaded invoices live here
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: HOST
+        value: 0.0.0.0
+      - key: LEDGERAI_DATA_DIR
+        value: /var/data
+      - key: TRUST_PROXY
+        value: "1"
+      - key: GEMINI_API_KEY   # optional; entered in the dashboard, never committed
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
