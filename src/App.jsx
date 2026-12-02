@@ -26,12 +26,17 @@ function App() {
   const [invoices, setInvoices] = useState([]);
 
   const [authChecking, setAuthChecking] = useState(true);
+  const [aiEnabled, setAiEnabled] = useState(false);
 
   const [loginMode, setLoginMode] = useState("register");
   const [pendingView, setPendingView] = useState("dashboard");
 
   useEffect(() => {
     let active = true;
+
+    requestJson("/api/config")
+      .then((config) => active && setAiEnabled(config.aiExtraction))
+      .catch(() => {});
 
     requestJson("/api/auth/me")
       .then(async ({ user }) => {
@@ -129,6 +134,22 @@ function App() {
     setReviewInvoice(invoice);
     setShowUpload(false);
     setView("review");
+  };
+
+  const handleStatusChange = async (invoiceId, status) => {
+    const { invoice } = await requestJson(
+      `/api/invoices/${invoiceId}/status`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status }),
+      }
+    );
+
+    setInvoices((current) =>
+      current.map((item) => (item.id === invoice.id ? invoice : item))
+    );
+    setReviewInvoice(invoice);
   };
 
   const changeView = (nextView) => {
@@ -229,10 +250,13 @@ function App() {
             <ReviewPage
               invoice={reviewInvoice}
               back={() => changeView("invoices")}
+              onStatusChange={handleStatusChange}
             />
           )}
 
-          {view === "vendors" && <VendorsPage />}
+          {view === "vendors" && (
+            <VendorsPage invoices={invoices} />
+          )}
 
           {view === "settings" && <SettingsPage />}
 
@@ -252,6 +276,7 @@ function App() {
         <UploadModal
           onClose={() => setShowUpload(false)}
           onUpload={handleUpload}
+          aiEnabled={aiEnabled}
         />
       )}
     </div>

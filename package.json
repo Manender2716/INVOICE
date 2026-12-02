@@ -9,11 +9,14 @@
     "start": "NODE_ENV=production node server.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
+    "@google/genai": "^3.6.1",
     "better-sqlite3": "^13.0.3",
     "express": "^5.2.1",
     "multer": "^2.4.0",
     "react": "^19.1.0",
-    "react-dom": "^19.1.0"
+    "react-dom": "^19.1.0",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.11",
