@@ -19,6 +19,11 @@ LedgerAI is a web-based invoice management application designed to simplify invo
 - **Invoice Review:** View the document next to its extracted fields and check results, then Approve, Reject, Reopen or Mark as paid. Decisions are saved.
 - **Supplier Portal:** Suppliers run the same checks before sending an invoice, so errors are fixed before the buyer rejects it.
 - **Purchase Orders:** Keep a PO register: add POs one at a time or import a CSV (sample in `samples/purchase_orders.csv`). It shows how much of each PO is billed and how much is left, and you can close or reopen POs. When POs change, or an invoice is rejected, open invoices are checked again automatically.
+- **Reports:** Pick a period (this month, last month, this quarter, this or last financial year (April–March), or all time) to see:
+  - total spend, GST input credit (with the amount at risk from missing or invalid GSTINs), outstanding amount and on-time payment rate
+  - monthly spend chart, spend by vendor, payables ageing (overdue by 1–30, 31–60, 61–90 and 90+ days), and the most common reasons invoices were flagged
+  - a monthly GST summary table
+  - CSV exports of the invoice register, GST summary and vendor summary that open correctly in Excel. Cells that could run as formulas are neutralised.
 - **Vendor Management:** Vendors are built automatically from uploaded invoices, with totals per vendor. A vendor that has used more than one GSTIN is flagged.
 - **Settings:** Access workspace settings.
 - **File Upload:** Supports PDF, PNG, and JPG/JPEG invoice files up to 10 MB.
@@ -177,7 +182,7 @@ For production use, additional security testing, HTTPS, access controls, backups
 - [ ] Develop vendor management features.
 - [x] Build Purchase Orders module.
 - [x] Payment due-date tracking.
-- [ ] Build Reports module.
+- [x] Build Reports module.
 - [x] Integrate AI-powered invoice data extraction.
 - [x] Add duplicate invoice detection.
 - [x] GSTIN checksum and GST arithmetic validation.

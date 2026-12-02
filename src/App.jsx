@@ -11,6 +11,7 @@ import ReviewPage from "./pages/ReviewPage";
 import VendorsPage from "./pages/VendorsPage";
 import SettingsPage from "./pages/SettingsPage";
 import PurchaseOrdersPage from "./pages/PurchaseOrdersPage";
+import ReportsPage from "./pages/ReportsPage";
 
 import Sidebar from "./components/Sidebar";
 import Topbar from "./components/Topbar";
@@ -273,12 +274,7 @@ function App() {
           )}
 
           {view === "reports" && (
-            <div className="p-6">
-              <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-sm text-slate-500">
-                This section is a placeholder in
-                the demo — not built out yet.
-              </div>
-            </div>
+            <ReportsPage invoices={invoices} />
           )}
         </div>
       </div>
