@@ -8,7 +8,7 @@ import express from "express";
 import multer from "multer";
 import { createServer as createViteServer } from "vite";
 import { extractInvoice, extractionAvailable, extractionProvider, ExtractionError } from "./extract.mjs";
-import { normalizeInvoiceNumber, normalizeVendor, statusFromChecks, validateInvoice } from "./src/utils/validation.js";
+import { normalizeInvoiceNumber, normalizeVendor, statusFromChecks, validateGstin, validateInvoice } from "./src/utils/validation.js";
 
 const rootDir = path.dirname(fileURLToPath(import.meta.url));
 const dataDir = path.resolve(process.env.LEDGERAI_DATA_DIR || path.join(rootDir, "data"));
@@ -71,7 +71,22 @@ for (const [name, definition] of [
 ]) {
   if (!invoiceColumns.has(name)) database.exec(`ALTER TABLE invoices ADD COLUMN ${name} ${definition}`);
 }
-database.exec("CREATE INDEX IF NOT EXISTS invoices_user_hash_idx ON invoices(user_id, file_hash)");
+database.exec(`
+  CREATE INDEX IF NOT EXISTS invoices_user_hash_idx ON invoices(user_id, file_hash);
+  CREATE TABLE IF NOT EXISTS purchase_orders (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    po_number TEXT NOT NULL,
+    po_key TEXT NOT NULL,
+    vendor TEXT NOT NULL,
+    gstin TEXT NOT NULL DEFAULT '',
+    amount REAL NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'Open',
+    created_at TEXT NOT NULL,
+    UNIQUE (user_id, po_key)
+  );
+`);
 
 database.prepare("DELETE FROM sessions WHERE expires_at <= ?").run(Date.now());
 
@@ -331,13 +346,17 @@ const text = (value, max) => (typeof value === "string" ? value.trim().slice(0, 
 const optionalAmount = (value) => (value === undefined || value === "" ? null : Number(value));
 const isoDate = (value) => (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? value : "");
 
-function findDuplicates(userId, { vendor, invoiceNumber, fileHash }) {
+// When re-checking an existing invoice, `self` excludes it and limits comparison to invoices uploaded before it.
+const FAR_FUTURE = "9999";
+function findDuplicates(userId, { vendor, invoiceNumber, fileHash }, self = { id: "", createdAt: FAR_FUTURE }) {
   const duplicates = [];
-  const sameFile = database.prepare("SELECT id FROM invoices WHERE user_id = ? AND file_hash = ?").get(userId, fileHash);
+  const sameFile = database.prepare("SELECT id FROM invoices WHERE user_id = ? AND file_hash = ? AND id != ? AND created_at < ?")
+    .get(userId, fileHash, self.id, self.createdAt);
   if (sameFile) duplicates.push({ id: sameFile.id, reason: "Identical file already uploaded" });
   const wantedNumber = normalizeInvoiceNumber(invoiceNumber);
   const wantedVendor = normalizeVendor(vendor);
-  const candidates = database.prepare("SELECT id, vendor, invoice_number FROM invoices WHERE user_id = ? AND status != 'Rejected'").all(userId);
+  const candidates = database.prepare("SELECT id, vendor, invoice_number FROM invoices WHERE user_id = ? AND status != 'Rejected' AND id != ? AND created_at < ?")
+    .all(userId, self.id, self.createdAt);
   for (const row of candidates) {
     if (row.id === sameFile?.id) continue;
     if (normalizeInvoiceNumber(row.invoice_number) === wantedNumber && normalizeVendor(row.vendor) === wantedVendor) {
@@ -345,6 +364,45 @@ function findDuplicates(userId, { vendor, invoiceNumber, fileHash }) {
     }
   }
   return duplicates;
+}
+
+// PO register lookup for matching. `billed` counts earlier, non-rejected invoices on the same PO,
+// so the first invoice in gets the balance.
+function purchaseOrderLookup(userId, poNumber, self = { id: "", createdAt: FAR_FUTURE }) {
+  const registerEmpty = !database.prepare("SELECT 1 FROM purchase_orders WHERE user_id = ? LIMIT 1").get(userId);
+  const key = normalizeInvoiceNumber(poNumber);
+  if (registerEmpty || !key) return { registerEmpty, po: null, billed: 0 };
+  const row = database.prepare("SELECT * FROM purchase_orders WHERE user_id = ? AND po_key = ?").get(userId, key);
+  const billed = database.prepare("SELECT po_number, amount FROM invoices WHERE user_id = ? AND status != 'Rejected' AND id != ? AND created_at < ?")
+    .all(userId, self.id, self.createdAt)
+    .filter((invoice) => normalizeInvoiceNumber(invoice.po_number) === key)
+    .reduce((sum, invoice) => sum + invoice.amount, 0);
+  const po = row && { poNumber: row.po_number, vendor: row.vendor, gstin: row.gstin, amount: row.amount, status: row.status };
+  return { registerEmpty, po: po || null, billed };
+}
+
+const rowToFields = (row) => ({
+  vendor: row.vendor, invoiceNumber: row.invoice_number, poNumber: row.po_number, gstin: row.gstin,
+  invoiceDate: row.invoice_date.slice(0, 10), dueDate: row.due_date, amount: row.amount, gst: row.gst, subtotal: row.subtotal,
+});
+
+// Re-run checks on invoices still awaiting a decision, e.g. after a PO is added or another invoice is rejected.
+// Approved, Paid and Rejected invoices keep the checks they were decided on.
+function recheckOpenInvoices(userId) {
+  const rows = database.prepare("SELECT * FROM invoices WHERE user_id = ? AND status IN ('Pending Review', 'Exception') ORDER BY created_at")
+    .all(userId);
+  const update = database.prepare("UPDATE invoices SET checks = ?, status = ? WHERE id = ?");
+  database.transaction(() => {
+    for (const row of rows) {
+      const self = { id: row.id, createdAt: row.created_at };
+      const fields = rowToFields(row);
+      const checks = validateInvoice(fields, {
+        duplicates: findDuplicates(userId, { ...fields, fileHash: row.file_hash }, self),
+        po: purchaseOrderLookup(userId, row.po_number, self),
+      });
+      update.run(JSON.stringify(checks), statusFromChecks(checks), row.id);
+    }
+  })();
 }
 
 app.post("/api/invoices", requireUser, (req, res, next) => {
@@ -383,7 +441,10 @@ function saveInvoice(req, res) {
   }
 
   const fileHash = createHash("sha256").update(fileBytes).digest("hex");
-  const checks = validateInvoice(fields, { duplicates: findDuplicates(req.user.id, { ...fields, fileHash }) });
+  const checks = validateInvoice(fields, {
+    duplicates: findDuplicates(req.user.id, { ...fields, fileHash }),
+    po: purchaseOrderLookup(req.user.id, fields.poNumber),
+  });
   const confidence = Number(req.body.confidence);
   const now = new Date().toISOString();
   const invoice = {
@@ -417,7 +478,87 @@ app.patch("/api/invoices/:invoiceId/status", requireUser, (req, res) => {
   if (!row) return res.status(404).json({ error: "Invoice not found." });
   if (status === "Paid" && row.status !== "Approved") return res.status(409).json({ error: "Only approved invoices can be marked as paid." });
   database.prepare("UPDATE invoices SET status = ?, reviewed_at = ? WHERE id = ?").run(status, new Date().toISOString(), row.id);
+  // Rejecting or reopening changes how much of a PO is billed, which can change other invoices' checks.
+  recheckOpenInvoices(req.user.id);
   res.json({ invoice: invoiceToClient(database.prepare("SELECT * FROM invoices WHERE id = ?").get(row.id)) });
+});
+
+// ---------- Purchase orders ----------
+
+const purchaseOrderToClient = (row, invoices) => {
+  const linked = invoices.filter((invoice) => normalizeInvoiceNumber(invoice.po_number) === row.po_key && invoice.status !== "Rejected");
+  const billed = linked.reduce((sum, invoice) => sum + invoice.amount, 0);
+  return {
+    id: row.id,
+    poNumber: row.po_number,
+    vendor: row.vendor,
+    gstin: row.gstin,
+    amount: row.amount,
+    description: row.description,
+    status: row.status,
+    createdAt: row.created_at,
+    billed,
+    remaining: row.amount - billed,
+    invoiceCount: linked.length,
+  };
+};
+
+function listPurchaseOrders(userId) {
+  const invoices = database.prepare("SELECT po_number, amount, status FROM invoices WHERE user_id = ?").all(userId);
+  return database.prepare("SELECT * FROM purchase_orders WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId).map((row) => purchaseOrderToClient(row, invoices));
+}
+
+function parsePurchaseOrder(input) {
+  const poNumber = text(input?.poNumber, 80);
+  const vendor = text(input?.vendor, 160);
+  const gstin = text(input?.gstin, 20).toUpperCase();
+  const amount = Number(input?.amount);
+  if (!poNumber || !normalizeInvoiceNumber(poNumber)) return { error: "PO number is required." };
+  if (!vendor) return { error: "Vendor is required." };
+  if (!Number.isFinite(amount) || amount <= 0) return { error: "PO value must be a positive amount." };
+  if (gstin && !validateGstin(gstin).ok) return { error: `GSTIN ${gstin} is not valid.` };
+  return { po: { poNumber, poKey: normalizeInvoiceNumber(poNumber), vendor, gstin, amount, description: text(input?.description, 300) } };
+}
+
+app.get("/api/purchase-orders", requireUser, (req, res) => {
+  res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
+});
+
+// Accepts one PO, or { purchaseOrders: [...] } for CSV import. Existing PO numbers are skipped, not overwritten.
+app.post("/api/purchase-orders", requireUser, (req, res) => {
+  const items = Array.isArray(req.body.purchaseOrders) ? req.body.purchaseOrders : [req.body];
+  if (items.length === 0 || items.length > 1000) return res.status(400).json({ error: "Send between 1 and 1000 purchase orders." });
+
+  const insert = database.prepare(`INSERT INTO purchase_orders (id, user_id, po_number, po_key, vendor, gstin, amount, description, created_at)
+    VALUES (@id, @userId, @poNumber, @poKey, @vendor, @gstin, @amount, @description, @createdAt)
+    ON CONFLICT (user_id, po_key) DO NOTHING`);
+  const skipped = [];
+  let created = 0;
+  database.transaction(() => {
+    items.forEach((item, index) => {
+      const { po, error } = parsePurchaseOrder(item);
+      const label = text(item?.poNumber, 80) || `row ${index + 1}`;
+      if (error) return skipped.push({ poNumber: label, reason: error });
+      const result = insert.run({ ...po, id: randomUUID(), userId: req.user.id, createdAt: new Date().toISOString() });
+      if (result.changes) created += 1;
+      else skipped.push({ poNumber: po.poNumber, reason: "Already exists." });
+    });
+  })();
+
+  if (created === 0 && items.length === 1) return res.status(400).json({ error: skipped[0].reason });
+  if (created) recheckOpenInvoices(req.user.id);
+  res.status(created ? 201 : 200).json({ created, skipped, purchaseOrders: listPurchaseOrders(req.user.id) });
+});
+
+app.patch("/api/purchase-orders/:poId", requireUser, (req, res) => {
+  const status = text(req.body.status, 20);
+  if (!["Open", "Closed"].includes(status)) return res.status(400).json({ error: "Status must be Open or Closed." });
+  const result = database.prepare("UPDATE purchase_orders SET status = ? WHERE id = ? AND user_id = ?")
+    .run(status, req.params.poId, req.user.id);
+  if (!result.changes) return res.status(404).json({ error: "Purchase order not found." });
+  recheckOpenInvoices(req.user.id);
+  res.json({ purchaseOrders: listPurchaseOrders(req.user.id) });
 });
 
 

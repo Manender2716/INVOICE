@@ -33,7 +33,8 @@ const isNum = (value) => value !== null && Number.isFinite(value);
 /**
  * Run every check on an invoice.
  * @param invoice  { vendor, invoiceNumber, gstin, poNumber, subtotal, gst, amount, invoiceDate, dueDate }
- * @param context  { duplicates: [{ id, reason }], today: "YYYY-MM-DD" }
+ * @param context  { duplicates: [{ id, reason }], today: "YYYY-MM-DD",
+ *                   po?: PO register lookup (see checkPurchaseOrder); omit to only check a PO is referenced }
  * @returns [{ id, label, status: "pass" | "warn" | "fail", detail }]
  */
 export function validateInvoice(invoice, context = {}) {
@@ -81,8 +82,13 @@ export function validateInvoice(invoice, context = {}) {
     add("dates", "Dates are consistent", invoice.invoiceDate ? "pass" : "warn", invoice.invoiceDate ? "" : "Invoice date missing.");
   }
 
-  const po = String(invoice.poNumber || "").trim();
-  add("po", "Purchase order referenced", po ? "pass" : "warn", po || "No PO number — approver must confirm this spend was authorised.");
+  if (context.po) {
+    const result = checkPurchaseOrder(invoice, context.po);
+    add("po", "Matches an open purchase order", result.status, result.detail);
+  } else {
+    const po = String(invoice.poNumber || "").trim();
+    add("po", "Purchase order referenced", po ? "pass" : "warn", po || "No PO number — approver must confirm this spend was authorised.");
+  }
 
   return checks;
 }
@@ -93,3 +99,41 @@ export const statusFromChecks = (checks) =>
 export const normalizeInvoiceNumber = (value) => String(value || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
 export const normalizeVendor = (value) =>
   String(value || "").toLowerCase().replace(/\b(pvt|private|ltd|limited|llp|inc|co)\b\.?/g, "").replace(/[^a-z0-9]/g, "");
+
+const rupees = (value) => `₹${Number(value).toLocaleString("en-IN", { maximumFractionDigits: 2 })}`;
+const PO_TOLERANCE = 1; // rupees, for rounding
+
+/**
+ * Match an invoice against the buyer's purchase order register.
+ * @param lookup { registerEmpty: boolean, po: { poNumber, vendor, gstin, amount, status } | null, billed: number }
+ *               billed = total of earlier, non-rejected invoices already charged to this PO.
+ */
+export function checkPurchaseOrder(invoice, lookup) {
+  const poNumber = String(invoice.poNumber || "").trim();
+  if (!poNumber) return { status: "warn", detail: "No PO number — approver must confirm this spend was authorised." };
+  if (lookup.registerEmpty) return { status: "warn", detail: `${poNumber} could not be verified — no purchase orders have been added yet.` };
+  const { po, billed } = lookup;
+  if (!po) return { status: "fail", detail: `${poNumber} is not in the purchase order register.` };
+  if (po.status === "Closed") return { status: "fail", detail: `${po.poNumber} is closed and cannot be billed.` };
+
+  const poGstin = String(po.gstin || "").toUpperCase();
+  const invoiceGstin = String(invoice.gstin || "").trim().toUpperCase();
+  if (poGstin && invoiceGstin && poGstin !== invoiceGstin) {
+    return { status: "fail", detail: `${po.poNumber} was issued to GSTIN ${poGstin}, but this invoice is from ${invoiceGstin}.` };
+  }
+  const vendorMatches = normalizeVendor(po.vendor) === normalizeVendor(invoice.vendor);
+  if (!vendorMatches && !(poGstin && poGstin === invoiceGstin)) {
+    return { status: "fail", detail: `${po.poNumber} was issued to "${po.vendor}", not "${invoice.vendor}".` };
+  }
+
+  const amount = Number(invoice.amount) || 0;
+  const remaining = po.amount - billed;
+  if (amount > remaining + PO_TOLERANCE) {
+    return {
+      status: "fail",
+      detail: `Invoice ${rupees(amount)} exceeds the remaining PO balance of ${rupees(Math.max(remaining, 0))} `
+        + `(PO value ${rupees(po.amount)}, already billed ${rupees(billed)}).`,
+    };
+  }
+  return { status: "pass", detail: `${po.poNumber} · ${rupees(Math.max(remaining - amount, 0))} left after this invoice` };
+}

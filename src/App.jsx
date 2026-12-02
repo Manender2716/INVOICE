@@ -10,6 +10,7 @@ import InvoicesPage from "./pages/InvoicesPage";
 import ReviewPage from "./pages/ReviewPage";
 import VendorsPage from "./pages/VendorsPage";
 import SettingsPage from "./pages/SettingsPage";
+import PurchaseOrdersPage from "./pages/PurchaseOrdersPage";
 
 import Sidebar from "./components/Sidebar";
 import Topbar from "./components/Topbar";
@@ -136,6 +137,13 @@ function App() {
     setView("review");
   };
 
+  // PO changes and status changes re-check other open invoices on the server, so reload the list.
+  const refreshInvoices = async () => {
+    const result = await requestJson("/api/invoices");
+    setInvoices(result.invoices);
+    return result.invoices;
+  };
+
   const handleStatusChange = async (invoiceId, status) => {
     const { invoice } = await requestJson(
       `/api/invoices/${invoiceId}/status`,
@@ -146,10 +154,8 @@ function App() {
       }
     );
 
-    setInvoices((current) =>
-      current.map((item) => (item.id === invoice.id ? invoice : item))
-    );
     setReviewInvoice(invoice);
+    await refreshInvoices();
   };
 
   const changeView = (nextView) => {
@@ -260,8 +266,13 @@ function App() {
 
           {view === "settings" && <SettingsPage />}
 
-          {(view === "purchase orders" ||
-            view === "reports") && (
+          {view === "purchase orders" && (
+            <PurchaseOrdersPage
+              onChanged={() => refreshInvoices().catch(() => {})}
+            />
+          )}
+
+          {view === "reports" && (
             <div className="p-6">
               <div className="bg-white rounded-xl border border-slate-200 p-12 text-center text-sm text-slate-500">
                 This section is a placeholder in

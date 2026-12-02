@@ -108,7 +108,7 @@ export default function ReviewPage({ invoice, back, onStatusChange }) {
                 <div key={check.id} className={`text-sm ${color}`}>
                   <span className="inline-block w-4 font-semibold">{icon}</span>
                   {check.label}
-                  {check.detail && check.status !== "pass" && (
+                  {check.detail && (check.status !== "pass" || check.id === "po") && (
                     <p className="ml-4 text-xs opacity-80">{check.detail}</p>
                   )}
                 </div>

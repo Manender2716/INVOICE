@@ -12,10 +12,12 @@ LedgerAI is a web-based invoice management application designed to simplify invo
   - GSTIN format, state code and check digit (catches typos and fake numbers)
   - subtotal + GST = total, and whether the GST rate matches a standard slab
   - duplicates, by invoice number + vendor (ignoring formatting differences) and by identical file
-  - date consistency and a PO reference
+  - date consistency
+  - **purchase order matching**: the PO must exist in your register, be open, belong to the same vendor (by name or GSTIN), and have enough balance left. Invoices already billed to it count toward the balance.
   Invoices with a failed check are marked **Exception**.
 - **Invoice Review:** View the document next to its extracted fields and check results, then Approve, Reject, Reopen or Mark as paid. Decisions are saved.
 - **Supplier Portal:** Suppliers run the same checks before sending an invoice, so errors are fixed before the buyer rejects it.
+- **Purchase Orders:** Keep a PO register: add POs one at a time or import a CSV (sample in `samples/purchase_orders.csv`). It shows how much of each PO is billed and how much is left, and you can close or reopen POs. When POs change, or an invoice is rejected, open invoices are checked again automatically.
 - **Vendor Management:** Vendors are built automatically from uploaded invoices, with totals per vendor. A vendor that has used more than one GSTIN is flagged.
 - **Settings:** Access workspace settings.
 - **File Upload:** Supports PDF, PNG, and JPG/JPEG invoice files up to 10 MB.
@@ -143,6 +145,9 @@ npm start
 | POST | `/api/invoices` | Upload an invoice; runs validation |
 | PATCH | `/api/invoices/:invoiceId/status` | Approve, reject, reopen or mark paid |
 | GET | `/api/config` | Whether AI extraction is enabled |
+| GET | `/api/purchase-orders` | List POs with billed and remaining amounts |
+| POST | `/api/purchase-orders` | Add one PO, or `{ "purchaseOrders": [...] }` to import many |
+| PATCH | `/api/purchase-orders/:poId` | Close or reopen a PO |
 | GET | `/api/uploads/:invoiceId` | Retrieve an uploaded invoice file |
 
 Invoice endpoints require authentication.
@@ -169,11 +174,12 @@ For production use, additional security testing, HTTPS, access controls, backups
 - [ ] Complete and test authentication workflows.
 - [x] Invoice review and approval workflow.
 - [ ] Develop vendor management features.
-- [ ] Build Purchase Orders and Reports modules.
+- [x] Build Purchase Orders module.
+- [ ] Build Reports module.
 - [x] Integrate AI-powered invoice data extraction.
 - [x] Add duplicate invoice detection.
 - [x] GSTIN checksum and GST arithmetic validation.
-- [ ] Implement invoice-to-purchase-order matching (needs a PO register).
+- [x] Implement invoice-to-purchase-order matching.
 - [ ] Develop automated reconciliation.
 - [ ] Add testing and production deployment support.
 
