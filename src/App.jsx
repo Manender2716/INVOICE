@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { requestJson } from "./utils/api";
 
-import Landing from "./pages/Landing";
+import PublicSite from "./pages/public/PublicSite";
 import LoginPage from "./pages/LoginPage";
 import Dashboard from "./pages/Dashboard";
 import SupplierPreflight from "./pages/SupplierPreflight";
@@ -28,6 +28,11 @@ function App() {
 
   const [authChecking, setAuthChecking] = useState(true);
   const [aiEnabled, setAiEnabled] = useState(false);
+
+  // Public pages set their own titles; reset it inside the app and on the login screen.
+  useEffect(() => {
+    if (screen !== "landing") document.title = "LedgerAI";
+  }, [screen]);
 
   const [loginMode, setLoginMode] = useState("register");
   const [pendingView, setPendingView] = useState("dashboard");
@@ -176,7 +181,7 @@ function App() {
 
   if (screen === "landing") {
     return (
-      <Landing
+      <PublicSite
         goApp={() => {
           setLoginMode("register");
           setPendingView("dashboard");
